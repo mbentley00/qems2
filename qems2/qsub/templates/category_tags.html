@@ -53,20 +53,41 @@ every visit, and you stop needing it after the first.
 
 
 
-{% if not focused %}
-<div class="panel radius cat-index" id="tag-index-region">
-    <div class="cat-index-head">Every scope in this set &mdash; open one to work on its tags</div>
-    <div class="cat-index-list">
-        {% for c in category_index %}
-        <a class="cat-index-item{% if not c.tag_count %} cat-index-empty{% endif %}{% if c.set_wide %} cat-index-setwide{% endif %}"
-           href="/category_tags/{{ qset.id }}/?category={{ c.token|urlencode }}"
-           title="{% if c.set_wide %}Tags that apply to every question in the set{% elif c.tag_count %}{{ c.tag_count }} tag{{ c.tag_count|pluralize }}{% else %}No tags yet{% endif %}">
-            {{ c.label }}<span class="cat-index-count{% if not c.tag_count %} cat-index-zero{% endif %}">{{ c.tag_count|default:"0" }}</span>
-        </a>
+{% if overview %}
+{% comment %}
+Every category once, grouped under its parent, with how far its tags have got.
+The page renders both orders -- grouped and by most outstanding -- and the
+toolbar shows one; filtering hides rows in both.
+{% endcomment %}
+<div class="ct-toolbar">
+    <div class="ct-seg" role="group" aria-label="Order">
+        <button type="button" id="ct-sort-cat" data-sort="cat" aria-pressed="true">By category</button>
+        <button type="button" id="ct-sort-out" data-sort="out" aria-pressed="false">Most outstanding</button>
+    </div>
+    <label class="ct-toggle" for="ct-only-open"><input type="checkbox" id="ct-only-open"> Has outstanding</label>
+    <label class="ct-toggle" for="ct-hide-empty"><input type="checkbox" id="ct-hide-empty"> Hide empty</label>
+    <input type="search" id="ct-filter" class="ct-filter" placeholder="Filter categories" aria-label="Filter categories" autocomplete="off" data-1p-ignore data-lpignore="true">
+</div>
+<div class="ct-board" id="tag-index-region">
+    <div class="ct-cols ct-head" aria-hidden="true">
+        <span>Category</span><span class="ct-num">Tags</span><span>Tossups</span><span>Bonuses</span>
+        <span class="ct-num">Any</span><span class="ct-num">Outstanding</span><span></span><span></span>
+    </div>
+    {% include "_category_tag_row.html" with r=overview.setwide extra=" ct-setwide" %}
+    <div class="ct-view" data-view="cat">
+        {% for s in overview.sections %}
+        <div class="ct-section">
+            <div class="ct-parent"><span>{{ s.name }}</span>{% if s.incomplete %}<span class="ct-parent-out">{{ s.incomplete }} outstanding</span>{% endif %}</div>
+            {% for r in s.rows %}{% include "_category_tag_row.html" %}{% endfor %}
+        </div>
         {% empty %}
-        <span class="home-note">This set's distribution has no categories yet.</span>
+        <div class="ct-none">This set's distribution has no categories yet.</div>
         {% endfor %}
     </div>
+    <div class="ct-view" data-view="out" hidden>
+        {% for r in overview.flat %}{% include "_category_tag_row.html" with flat=True %}{% endfor %}
+    </div>
+    <div class="ct-none ct-nomatch" hidden>No categories match.</div>
 </div>
 {% endif %}
 
@@ -134,6 +155,7 @@ html[data-theme="dark"] .stree-over { color: #f08c8c; }
 {% endif %}
 
 <div id="tag-groups-region">
+{% if focused %}
 {% if not groups %}
 <div class="panel callout"><p>{% if focused %}No tags in {{ focus_label }} yet.{% else %}No tags defined yet.{% endif %}</p></div>
 {% endif %}
@@ -286,6 +308,7 @@ its one category, since that is the whole page then.
     {% endfor %}
 </details>
 {% endfor %}
+{% endif %}
 
 </div>{# /tag-groups-region #}
 
@@ -708,7 +731,59 @@ $(function () {
         if (only.length && only.data('was-on')) { only.prop('checked', true).trigger('change.tags'); }
         sortable();
         restoreGroup();
+        applyOverview();
     }
+
+    // ---- the overview's order and filters ---------------------------------
+    // Kept per browser, not per set: how you like to read the list is yours.
+    var OV_KEY = 'qems-tag-overview';
+    var ov = {sort: 'cat', onlyOpen: false, hideEmpty: false};
+    try {
+        var savedOv = JSON.parse(window.localStorage.getItem(OV_KEY) || 'null');
+        if (savedOv) { $.extend(ov, savedOv); }
+    } catch (e) { /* private mode */ }
+    function saveOverview() {
+        try { window.localStorage.setItem(OV_KEY, JSON.stringify(ov)); } catch (e) { /* private mode */ }
+    }
+    function applyOverview() {
+        var $board = $('#tag-index-region');
+        if (!$board.length) { return; }
+        $('.ct-seg button').each(function () {
+            this.setAttribute('aria-pressed', $(this).data('sort') === ov.sort ? 'true' : 'false');
+        });
+        $('#ct-only-open').prop('checked', ov.onlyOpen);
+        $('#ct-hide-empty').prop('checked', ov.hideEmpty);
+        var q = ($('#ct-filter').val() || '').trim().toLowerCase();
+        $board.find('.ct-view').each(function () {
+            this.hidden = $(this).data('view') !== ov.sort;
+        });
+        var shown = 0;
+        $board.find('.ct-view .ct-row').each(function () {
+            var $r = $(this);
+            var hide = (ov.onlyOpen && !+$r.data('out')) ||
+                       (ov.hideEmpty && !+$r.data('tags')) ||
+                       (q && String($r.data('label')).indexOf(q) < 0);
+            this.hidden = hide;
+            if (!hide && !$r.closest('.ct-view').prop('hidden')) { shown++; }
+        });
+        $board.find('.ct-section').each(function () {
+            this.hidden = !$(this).find('.ct-row').filter(function () { return !this.hidden; }).length;
+        });
+        var $sw = $board.find('.ct-setwide');
+        $sw.prop('hidden', (ov.onlyOpen && !+$sw.data('out')) || (q && 'whole set'.indexOf(q) < 0 &&
+                           String($sw.data('label')).indexOf(q) < 0));
+        $board.find('.ct-nomatch').prop('hidden', shown > 0 || !$board.find('.ct-view .ct-row').length);
+    }
+    $(document).on('click', '.ct-seg button', function () {
+        ov.sort = $(this).data('sort'); saveOverview(); applyOverview();
+    });
+    $(document).on('change', '#ct-only-open', function () {
+        ov.onlyOpen = this.checked; saveOverview(); applyOverview();
+    });
+    $(document).on('change', '#ct-hide-empty', function () {
+        ov.hideEmpty = this.checked; saveOverview(); applyOverview();
+    });
+    $(document).on('input', '#ct-filter', applyOverview);
     $(document).on('change', '#tag-untagged-only', function () {
         $(this).data('was-on', this.checked);
     });
@@ -766,7 +841,6 @@ $(function () {
 </script>
 
 <style>
-.cat-index-setwide { font-weight: bold; }
 .tag-cat-setwide > summary .tag-cat-name::before { content: "\002731 "; color: #6b5bbd; }
 .setwide-note { border-left: 4px solid #6b5bbd; }
 .tag-cat { border: 1px solid var(--qx-border, #e9e9ef); border-radius: 6px;
@@ -844,21 +918,76 @@ $(function () {
 .tag-quota-field input[type=number] { width: 4.5em; margin: 0; height: 30px; font-size: 0.9em;
     padding-right: 2px; float: none; }
 .tag-add-button { margin-top: 2px; }
-/* The jump list of categories. An untagged one is greyed but still a link --
-   it is the one you most likely came here to open. */
-.cat-index-head { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em;
-    color: var(--qx-muted, #8a8f9c); margin-bottom: 8px; }
-.cat-index-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.cat-index-item { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85em;
-    border: 1px solid var(--qx-border, #e0e4ea); border-radius: 4px; padding: 3px 8px;
-    background: var(--qx-card, #fff); }
-.cat-index-item:hover { border-color: var(--qx-link, #2a6ebb); }
-.cat-index-count { color: var(--qx-muted, #8a8f9c); font-size: 0.9em; }
-/* A zero is a count like any other, but a quieter one, so a scope with tags
-   still reads first in a wall of them. */
-.cat-index-zero { opacity: 0.55; }
-.cat-index-empty { color: var(--qx-muted, #8a8f9c); background: transparent;
-    border-style: dashed; }
+/* The overview: one grid row per category. An untagged one is muted but still
+   a link -- it is the one you most likely came here to open. */
+.ct-board { --ct-done: #1c7c3e; --ct-open: #c2410c; --ct-over: #b45309;
+    --ct-track: #ecebf2; --ct-tint: #f4f0fc; --ct-hover: #f7f5fc;
+    background: var(--qx-card, #fff); border: 1px solid var(--qx-border, #e9e9ef);
+    border-radius: 12px; overflow: hidden; margin-bottom: 18px; }
+html[data-theme="dark"] .ct-board { --ct-done: #6fcf8f; --ct-open: #f2a16b; --ct-over: #f0c05a;
+    --ct-track: #2c2f39; --ct-tint: #2a2540; --ct-hover: var(--qx-hover, #2a2d37); }
+.ct-cols { display: grid; align-items: center; gap: 14px;
+    grid-template-columns: minmax(150px, 1.6fr) 44px minmax(100px, 1fr) minmax(100px, 1fr) 60px 92px minmax(70px, 0.8fr) 12px; }
+.ct-head { padding: 10px 18px; font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--qx-muted, #8a8f9c); font-weight: 600; border-bottom: 1px solid var(--qx-border, #e9e9ef); }
+.ct-num { text-align: right; }
+.ct-parent { display: flex; justify-content: space-between; gap: 12px; padding: 14px 18px 4px;
+    font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 700;
+    color: var(--qx-muted, #8a8f9c); border-top: 1px solid var(--qx-border, #e9e9ef); }
+.ct-parent-out { color: var(--ct-open); letter-spacing: 0.02em; text-transform: none; font-weight: 600; }
+.ct-row { padding: 8px 18px; color: var(--qx-ink, #20232e); text-decoration: none;
+    font-variant-numeric: tabular-nums; font-size: 0.92rem; }
+.ct-row:hover, .ct-row:focus-visible { background: var(--ct-hover); color: var(--qx-ink, #20232e); }
+.ct-row:focus-visible { outline: 2px solid var(--qx-primary, #6d28d9); outline-offset: -2px; }
+.ct-board .ct-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; color: var(--qx-ink, #20232e); }
+.ct-name small { display: none; }
+.ct-tags, .ct-arrow { color: var(--qx-muted, #8a8f9c); }
+.ct-row:hover .ct-arrow { color: var(--qx-primary, #6d28d9); }
+.ct-board .ct-empty .ct-name { color: var(--qx-muted, #8a8f9c); font-weight: 500; }
+.ct-setwide { background: var(--ct-tint); }
+.ct-board .ct-setwide .ct-name { color: var(--qx-primary, #6d28d9); }
+.ct-bar { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ct-bar-lbl { display: flex; justify-content: space-between; font-size: 0.78rem;
+    color: var(--qx-muted, #8a8f9c); }
+.ct-bar-lbl b { color: var(--qx-ink, #20232e); font-weight: 600; }
+.ct-k { visibility: hidden; }
+.ct-track { display: block; height: 6px; border-radius: 3px; background: var(--ct-track); overflow: hidden; }
+.ct-fill { display: block; height: 100%; border-radius: 3px; background: var(--qx-primary, #6d28d9); }
+.ct-fill.ct-full { background: var(--ct-done); }
+.ct-dash { color: var(--qx-muted, #8a8f9c); }
+.ct-any { font-size: 0.85rem; }
+.ct-out { font-weight: 700; }
+.ct-out-some { color: var(--ct-open); }
+.ct-out-done { color: var(--ct-done); font-weight: 600; }
+.ct-strip { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
+.ct-strip i { flex: 0 1 6px; min-width: 2px; height: 14px; border-radius: 2px; }
+.ct-t-done { background: var(--ct-done); opacity: 0.7; }
+.ct-t-open { background: var(--ct-open); }
+.ct-t-over { background: var(--ct-over); }
+.ct-board [hidden] { display: none !important; }
+.ct-none { padding: 20px 18px; color: var(--qx-muted, #8a8f9c); }
+.ct-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 12px; }
+.ct-seg { display: inline-flex; border: 1px solid var(--qx-border, #e9e9ef); border-radius: 8px;
+    overflow: hidden; background: var(--qx-card, #fff); }
+.ct-seg button { margin: 0; border: 0; border-radius: 0; background: transparent; padding: 6px 12px;
+    font-size: 0.85rem; color: var(--qx-ink, #20232e); cursor: pointer; }
+.ct-seg button + button { border-left: 1px solid var(--qx-border, #e9e9ef); }
+.ct-seg button:hover { background: var(--ct-hover, #f7f5fc); }
+.ct-seg button[aria-pressed="true"] { background: var(--qx-primary, #6d28d9); color: #fff; font-weight: 600; }
+.ct-toggle { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 0.88rem;
+    color: var(--qx-ink, #20232e); cursor: pointer; }
+.ct-toggle input { margin: 0; }
+.ct-toolbar input.ct-filter { margin: 0; width: auto; flex: 0 1 220px; min-width: 0; height: 32px;
+    font-size: 0.88rem; border-radius: 8px; }
+@media (max-width: 760px) {
+    .ct-head { display: none; }
+    .ct-cols { grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+    .ct-name small { display: inline; color: var(--qx-muted, #8a8f9c); font-weight: 400; margin-left: 6px; }
+    .ct-tags, .ct-any, .ct-arrow { display: none; }
+    .ct-out { grid-column: 2; grid-row: 1; }
+    .ct-k { visibility: visible; }
+    .ct-strip { grid-column: 1 / -1; }
+}
 .tag-io-panel { margin-top: 18px; }
 /* The standing explanation, at the foot of the page: still readable, no longer
    the first thing between you and the tags. */

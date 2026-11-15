@@ -1337,6 +1337,9 @@ body.grid-page .app-content { max-width: none; }
 
 .app-content .breadcrumbs { background: none; border: none; padding: 0; margin-bottom: 14px; }
 .app-content .breadcrumbs > * { font-size: .8rem; }
+/* The page you are on: an inherited white made it vanish on the light page. */
+.app-content .breadcrumbs > .current,
+.app-content .breadcrumbs > .current a { color: var(--qx-ink); }
 
 /* Reskin ordinary tables, but leave purpose-built grids (e.g. the packet grid,
    which has its own sticky-column / horizontal-scroll layout) alone. */

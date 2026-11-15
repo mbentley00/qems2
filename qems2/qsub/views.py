@@ -31,7 +31,7 @@ from .models import *
 from .forms import *
 from .model_utils import *
 from .utils import *
-from .packet_parser import parse_packet_data
+from .packet_parser import parse_packet_data, fill_incomplete_bonus_parts
 from . import ai_review
 from . import answer_structure
 from . import category_mapper
@@ -5652,7 +5652,7 @@ def type_questions(request, qset_id=None):
         if (qset.is_owner(user) or user in qset.editor.all() or user in qset.writer.all()):
             form = TypeQuestionsForm(request.POST)
             if form.is_valid():
-                question_data = request.POST['questions'].splitlines()
+                question_data = fill_incomplete_bonus_parts(request.POST['questions'].splitlines())
                 tossups, bonuses, tossup_errors, bonus_errors = parse_packet_data(question_data, qset)
 
                 # Preview what will actually be saved: complete_upload escapes
@@ -5760,7 +5760,7 @@ def type_questions_edit(request, question_type, question_id):
         if (qset.is_owner(user) or user in qset.editor.all() or user in qset.writer.all()):
             form = TypeQuestionsForm(request.POST)
             if form.is_valid():
-                question_data = request.POST['questions'].splitlines()
+                question_data = fill_incomplete_bonus_parts(request.POST['questions'].splitlines())
                 tossups, bonuses, tossup_errors, bonus_errors = parse_packet_data(question_data, qset)
 
                 return render(request, 'type_questions_edit_preview.html',
@@ -6467,6 +6467,37 @@ def _move_repeat_matches(question, qtype, dest_qset):
     return matches
 
 
+def _move_tag_need(tag, qtype):
+    """How a destination tag stands for a question of this type arriving:
+    its count against its quota, and whether it still wants more.
+
+    The type's own quota and the "any type" one both count this question, so
+    the one with more left to fill is the one shown. Full means a ceiling is
+    already reached, so this question would push the tag over it.
+    """
+    p = tag.progress()
+    if qtype == 'tossup':
+        done, req, cap, noun = p['tu_done'], tag.num_tossups, tag.max_tossups, 'TU'
+    else:
+        done, req, cap, noun = p['bs_done'], tag.num_bonuses, tag.max_bonuses, 'B'
+    q_done, q_req, q_cap = p['q_done'], tag.num_questions, tag.max_questions
+    need = max(req - done, q_req - q_done, 0)
+    full = (cap is not None and done >= cap) or (q_cap is not None and q_done >= q_cap)
+    if req or not q_req:
+        text = '{0}/{1} {2}'.format(done, req, noun) if req else '{0} {1}'.format(done, noun)
+    else:
+        text = '{0}/{1} any'.format(q_done, q_req)
+    if full:
+        state, note = 'full', 'full'
+    elif need:
+        state, note = 'need', 'needs {0}'.format(need)
+    elif req or q_req:
+        state, note = 'met', 'met'
+    else:
+        state, note = 'none', ''
+    return {'text': text, 'state': state, 'note': note}
+
+
 def _move_confirm_context(question, qtype, q_set, dest_qset, post=None):
     """What moving this question would do to the things it carries.
 
@@ -6508,7 +6539,8 @@ def _move_confirm_context(question, qtype, q_set, dest_qset, post=None):
             if carried:
                 carried_names.add(tag.name)
             dest_tags.append({'tag': tag, 'carried': carried,
-                              'checked': carried if chosen is None else tag.id in chosen})
+                              'checked': carried if chosen is None else tag.id in chosen,
+                              'stat': _move_tag_need(tag, qtype)})
 
     dropped = [t for t in question.category_tags.all()
                if t.question_set_id != dest_qset.id and t.name not in carried_names]
@@ -10954,46 +10986,70 @@ def _activity_changes(user, qset, since=None, limit=100):
     for model, hist_model, edit_url in ((Tossup, TossupHistory, '/edit_tossup/'),
                                         (Bonus, BonusHistory, '/edit_bonus/')):
         mine = (model.objects.filter(question_set=qset)
-                .filter(Q(author=user) | Q(editor=user))
-                .select_related('category'))
-        hist_to_q = {q.question_history_id: q for q in mine if q.question_history_id}
-        if not hist_to_q:
-            continue
-
-        # When each question became yours: your latest change to it. A question
-        # you wrote but never re-saved has no row here; nothing about it is
-        # backfill, so it has no cutoff at all.
-        own_last = {
-            r['question_history_id']: r['last']
-            for r in (hist_model.objects
-                      .filter(question_history_id__in=hist_to_q.keys(), changer=user)
-                      .values('question_history_id')
-                      .annotate(last=Max('change_date')))
-        }
-
-        changes = (hist_model.objects.filter(question_history_id__in=hist_to_q.keys())
-                   .exclude(changer=user).select_related('changer__user')
-                   .order_by('-change_date'))
+                .filter(Q(author=user) | Q(editor=user)))
+        # The history is read first and the questions only for the rows it
+        # turns up. This runs behind the sidebar's badge on every page, and
+        # loading every question you wrote first -- ten thousand of them on a
+        # big set -- to then find nothing new took tens of seconds.
+        changes = _history_of(hist_model, mine).exclude(changer=user)
         if since is not None:
             changes = changes.filter(change_date__gt=since)
         kept = 0
-        for h in changes.iterator():
-            q = hist_to_q.get(h.question_history_id)
-            if q is None:
-                continue
-            cutoff = own_last.get(h.question_history_id)
-            if cutoff is None and q.author_id != user.id:
-                # You appear only as its editor, with no save of your own on
-                # record (an imported or bulk-stamped question): the editor
-                # stamp is the moment you took it on.
-                cutoff = q.edited_date
-            if cutoff is not None and h.change_date <= cutoff:
-                continue
-            items.append((model, hist_model, edit_url, h, q))
-            kept += 1
+        for batch in _batches(changes):
+            ids = {h.question_history_id for h in batch}
+            hist_to_q = {q.question_history_id: q for q in
+                         mine.filter(question_history_id__in=ids).select_related('category')}
+            # When each question became yours: your latest change to it. A
+            # question you wrote but never re-saved has no row here; nothing
+            # about it is backfill, so it has no cutoff at all.
+            own_last = {
+                r['question_history_id']: r['last']
+                for r in (hist_model.objects
+                          .filter(question_history_id__in=ids, changer=user)
+                          .values('question_history_id')
+                          .annotate(last=Max('change_date')))
+            }
+            for h in batch:
+                q = hist_to_q.get(h.question_history_id)
+                if q is None:
+                    continue
+                cutoff = own_last.get(h.question_history_id)
+                if cutoff is None and q.author_id != user.id:
+                    # You appear only as its editor, with no save of your own
+                    # on record (an imported or bulk-stamped question): the
+                    # editor stamp is the moment you took it on.
+                    cutoff = q.edited_date
+                if cutoff is not None and h.change_date <= cutoff:
+                    continue
+                items.append((model, hist_model, edit_url, h, q))
+                kept += 1
+                if kept >= limit:
+                    break
             if kept >= limit:
                 break
     return _group_activity_changes(items)[:limit]
+
+
+def _history_of(hist_model, questions):
+    """History rows of these questions, newest first, as one query: the
+    questions go in as a subquery rather than as a list of ids."""
+    return (hist_model.objects
+            .filter(question_history_id__in=questions.exclude(question_history_id=None)
+                    .values('question_history_id'))
+            .select_related('changer__user')
+            .order_by('-change_date'))
+
+
+def _batches(queryset, size=200):
+    """A queryset read lazily, a list at a time."""
+    batch = []
+    for row in queryset.iterator(chunk_size=size):
+        batch.append(row)
+        if len(batch) >= size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
 
 
 # Saves closer together than this, by the same person to the same question,
@@ -11119,24 +11175,25 @@ def _watched_category_activity(user, qset, since=None, limit=100, exclude=None):
     items = []
     for model, hist_model, edit_url in ((Tossup, TossupHistory, '/edit_tossup/'),
                                         (Bonus, BonusHistory, '/edit_bonus/')):
-        mine = (model.objects.filter(question_set=qset, category_id__in=watched)
-                .select_related('category'))
-        hist_to_q = {q.question_history_id: q for q in mine
-                     if q.question_history_id and (model, q.id) not in exclude}
-        if not hist_to_q:
-            continue
-        changes = (hist_model.objects.filter(question_history_id__in=hist_to_q.keys())
-                   .exclude(changer=user).select_related('changer__user')
-                   .order_by('-change_date'))
+        followed = model.objects.filter(question_set=qset, category_id__in=watched)
+        # History first, questions only for what it finds: see _activity_changes.
+        changes = _history_of(hist_model, followed).exclude(changer=user)
         if since is not None:
             changes = changes.filter(change_date__gt=since)
         kept = 0
-        for h in changes.iterator():
-            q = hist_to_q.get(h.question_history_id)
-            if q is None:
-                continue
-            items.append((model, hist_model, edit_url, h, q))
-            kept += 1
+        for batch in _batches(changes):
+            ids = {h.question_history_id for h in batch}
+            hist_to_q = {q.question_history_id: q for q in
+                         followed.filter(question_history_id__in=ids).select_related('category')
+                         if (model, q.id) not in exclude}
+            for h in batch:
+                q = hist_to_q.get(h.question_history_id)
+                if q is None:
+                    continue
+                items.append((model, hist_model, edit_url, h, q))
+                kept += 1
+                if kept >= limit:
+                    break
             if kept >= limit:
                 break
     return _group_activity_changes(items)[:limit]
@@ -13492,8 +13549,51 @@ def _tag_maxima(post, minima):
     return out
 
 
-#: Answer lines listed per tag on the unfocused category-tags page.
-TAG_INDEX_ANSWER_CAP = 12
+def _tag_overview_row(group, path, label):
+    """One category's row in the unfocused tag overview: its quota bars, its
+    outstanding count, and one state per tag for the strip."""
+    def pct(done, req):
+        return min(100, int(round(done * 100.0 / req))) if req else None
+
+    row = {'path': path, 'token': scope_token(path), 'label': label,
+           'full_label': scope_label(path), 'tag_count': 0, 'incomplete': 0,
+           'tu_done': 0, 'tu_required': 0, 'bs_done': 0, 'bs_required': 0,
+           'q_done': 0, 'q_required': 0, 'strip': []}
+    if group:
+        row.update({k: group[k] for k in ('tag_count', 'incomplete', 'tu_done', 'tu_required',
+                                          'bs_done', 'bs_required', 'q_done', 'q_required')})
+        row['strip'] = [{'state': 'over' if r['over'] else 'done' if r['complete'] else 'open',
+                         'name': r['tag'].name}
+                        for tg in group['tag_groups'] for r in tg['rows']]
+    row['tu_pct'] = pct(row['tu_done'], row['tu_required'])
+    row['bs_pct'] = pct(row['bs_done'], row['bs_required'])
+    return row
+
+
+def _tag_overview(groups, path_choices):
+    """The unfocused category-tags page: the set-wide row, then every category
+    grouped under its top-level parent, in distribution order."""
+    by_path = {g['path']: g for g in groups}
+    paths = list(path_choices) + sorted(p for p in by_path if p and p not in path_choices)
+    parents_with_children = {p.split(' - ', 1)[0] for p in paths if ' - ' in p}
+    sections, index = [], {}
+    for path in paths:
+        parent, _, rest = path.partition(' - ')
+        if not rest and parent in parents_with_children and path not in by_path:
+            # "History" on its own, with no tags of its own: the heading
+            # already names it, and a zero row under it is noise.
+            continue
+        if parent not in index:
+            index[parent] = {'name': parent, 'rows': []}
+            sections.append(index[parent])
+        index[parent]['rows'].append(
+            _tag_overview_row(by_path.get(path), path, rest or 'Whole category'))
+    for s in sections:
+        s['incomplete'] = sum(r['incomplete'] for r in s['rows'])
+    flat = sorted((r for s in sections for r in s['rows']),
+                  key=lambda r: (-r['incomplete'], r['full_label'].lower()))
+    setwide = _tag_overview_row(by_path.get(''), '', SET_WIDE_LABEL)
+    return {'setwide': setwide, 'sections': sections, 'flat': flat}
 
 
 def _category_tag_totals(tag_groups):
@@ -13731,7 +13831,8 @@ def category_tags(request, qset_id):
     # The index lists a few answer lines per tag, not all of them: a big set's
     # tags carry tens of thousands of questions between them, which made this
     # page tens of megabytes. Each tag's own page has the full list.
-    line_cap = None if focused else TAG_INDEX_ANSWER_CAP
+    # The unfocused page lists categories, not answer lines, so it builds none.
+    line_cap = None if focused else 0
     for path in sorted(tags_by_path, key=lambda p: (bool(p), p)):
         rows = []
         for tag in tags_by_path[path]:
@@ -13817,7 +13918,7 @@ def category_tags(request, qset_id):
     # tags alone -- by axis, with how each stands -- and each tag has a page of
     # its own for its questions.
     setwide = next((g for g in groups if g['set_wide']), None)
-    setwide_tree = setwide['tag_groups'] if setwide else []
+    setwide_tree = setwide['tag_groups'] if setwide and focus_set_wide else []
 
     context = {'qset': qset,
                'user': user,
@@ -13833,6 +13934,7 @@ def category_tags(request, qset_id):
                'assignable_tags': (focus_questions or {}).get('assignable', []),
                'path_choices': path_choices,
                'category_index': category_index,
+               'overview': None if focused else _tag_overview(groups, path_choices),
                'group_choices': group_choices,
                'can_edit': can_edit,
                'selected_path': selected_path,

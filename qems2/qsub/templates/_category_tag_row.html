@@ -1,0 +1,13 @@
+{# One category in the tag overview. r: a row from views._tag_overview_row; flat: show the full path. #}
+<a class="ct-cols ct-row{% if not r.tag_count %} ct-empty{% endif %}{{ extra|default:'' }}"
+   href="/category_tags/{{ qset.id }}/?category={{ r.token|urlencode }}"
+   data-label="{{ r.full_label|lower }}" data-tags="{{ r.tag_count }}" data-out="{{ r.incomplete }}">
+    <span class="ct-name">{% if flat %}{{ r.full_label }}{% else %}{{ r.label }}{% endif %}<small>{{ r.tag_count }} tag{{ r.tag_count|pluralize }}</small></span>
+    <span class="ct-num ct-tags">{{ r.tag_count }}</span>
+    {% if r.tu_required %}<span class="ct-bar"><span class="ct-bar-lbl"><span class="ct-k">TU</span><span><b>{{ r.tu_done }}</b>/{{ r.tu_required }}</span></span><span class="ct-track"><span class="ct-fill{% if r.tu_pct == 100 %} ct-full{% endif %}" style="width: {{ r.tu_pct }}%"></span></span></span>{% else %}<span class="ct-dash">&mdash;</span>{% endif %}
+    {% if r.bs_required %}<span class="ct-bar"><span class="ct-bar-lbl"><span class="ct-k">B</span><span><b>{{ r.bs_done }}</b>/{{ r.bs_required }}</span></span><span class="ct-track"><span class="ct-fill{% if r.bs_pct == 100 %} ct-full{% endif %}" style="width: {{ r.bs_pct }}%"></span></span></span>{% else %}<span class="ct-dash">&mdash;</span>{% endif %}
+    <span class="ct-num ct-any">{% if r.q_required %}{{ r.q_done }}/{{ r.q_required }}{% else %}<span class="ct-dash">&mdash;</span>{% endif %}</span>
+    <span class="ct-num ct-out{% if r.incomplete %} ct-out-some{% elif r.tag_count %} ct-out-done{% endif %}">{% if r.incomplete %}{{ r.incomplete }}{% elif r.tag_count %}Done{% endif %}</span>
+    <span class="ct-strip">{% for t in r.strip %}<i class="ct-t-{{ t.state }}" title="{{ t.name }}{% if t.state == 'open' %}: open{% elif t.state == 'over' %}: over its maximum{% endif %}"></i>{% endfor %}</span>
+    <span class="ct-arrow" aria-hidden="true">&rsaquo;</span>
+</a>

@@ -170,6 +170,37 @@ def outline(data):
     return questions
 
 
+INCOMPLETE_PART = 'INCOMPLETE'
+INCOMPLETE_ANSWER = '_INCOMPLETE_'
+_bpart_marker = re.compile(r'^\s*(\[V?\d+[emh]?\])\s*$')
+_blank_answer = re.compile(r'^(\s*a..?wers?:)\s*((?:\{[^}]*\}\s*)?)$', re.IGNORECASE)
+
+
+def fill_incomplete_bonus_parts(lines):
+    """Bonus lines submitted blank (a Bonus skeleton's "[10]" and "ANSWER:"
+    that were never written) filled with INCOMPLETE, so the bonus still
+    parses and can be finished later. Only a bonus's lines: an empty ANSWER
+    under a tossup stem is left for the parser to reject. A category tag on
+    a blank answer line stays put, after the placeholder."""
+    out = []
+    in_part = False
+    for line in lines:
+        part = _bpart_marker.match(line or '')
+        if part:
+            line = part.group(1) + ' ' + INCOMPLETE_PART
+            in_part = True
+        elif is_bpart(line.strip()) or is_vhsl_bpart(line.strip()):
+            in_part = True
+        elif is_answer(line):
+            blank = _blank_answer.match(line)
+            if in_part and blank:
+                tag = blank.group(2).strip()
+                line = blank.group(1) + ' ' + INCOMPLETE_ANSWER + (' ' + tag if tag else '')
+            in_part = False
+        out.append(line)
+    return out
+
+
 def strip_bonus_part_marker(line):
     """A bonus part line without its ``[10]`` / ``[V10]`` marker."""
     line = re.sub(bpart_regex, '', line)

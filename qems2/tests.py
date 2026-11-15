@@ -9211,6 +9211,29 @@ class TagsWhileAddingQuestionsTests(TestCase):
         self.assertIn('data-entry-id="{0}"'.format(self.lit.id), body)
         self.assertIn('tq-category-tags', body)
 
+    def test_a_bonus_skeleton_submitted_unfinished_parses_as_incomplete(self):
+        resp = self.client.post('/type_questions/{0}/'.format(self.qset.id), {
+            'qset_id': self.qset.id,
+            'questions': ('For 10 points each, name these novels.\n'
+                          '[10] This novel follows Okonkwo.\n'
+                          'ANSWER: _Things Fall Apart_\n'
+                          '[10] \n'
+                          'ANSWER: \n'
+                          '[10] A third part with no answer yet.\n'
+                          'ANSWER: {Literature - World}\n')})
+        self.assertFalse(resp.context['bonus_errors'])
+        bs = resp.context['bonuses'][0]
+        self.assertEqual(bs.part2_text, 'INCOMPLETE')
+        self.assertEqual(bs.part2_answer, '_INCOMPLETE_')
+        self.assertEqual(bs.part3_text, 'A third part with no answer yet.')
+        self.assertEqual(bs.part3_answer.strip(), '_INCOMPLETE_')
+        self.assertEqual(bs.category.category, 'Literature')
+
+    def test_a_tossup_with_no_answer_is_not_filled_in(self):
+        from qems2.qsub.packet_parser import fill_incomplete_bonus_parts
+        lines = ['A stem clue.', 'ANSWER: ']
+        self.assertEqual(fill_incomplete_bonus_parts(lines), lines)
+
 
 class AnchoredCommentMentionTests(TestCase):
     """An @mention typed into the anchored-comment popover on the edit pages
@@ -10872,6 +10895,22 @@ class ActivityFeedScopeTests(TestCase):
         self.tu.tossup_text = 'Later stem. (*) end.'
         self.tu.save_question(edit_type=QUESTION_CHANGE, changer=self.third)
         self.assertEqual(_new_activity_count(self.editor, self.qset), 1)
+
+    def test_a_followed_category_reports_questions_you_never_touched(self):
+        from qems2.qsub.views import _watched_category_activity
+        settings_row = WriterQuestionSetSettings.objects.create(
+            writer=self.editor, question_set=self.qset)
+        self.assertEqual(_watched_category_activity(self.editor, self.qset), [])
+        PerCategoryWriterSettings.objects.create(
+            writer_question_set_settings=settings_row, distribution_entry=self.de,
+            activity_on_question_changes=True)
+        rows = _watched_category_activity(self.editor, self.qset)
+        # One row per person's run of saves: the author's, then the third's.
+        self.assertEqual([r[3][-1].changer_id for r in rows], [self.third.id, self.author.id])
+        self.assertEqual({r[4].id for r in rows}, {self.tu.id})
+        # Already reported as yours: not listed a second time.
+        self.assertEqual(_watched_category_activity(
+            self.editor, self.qset, exclude={(Tossup, self.tu.id)}), [])
 
     def test_the_page_renders_the_scoped_feed(self):
         self.tu.tossup_text = 'Edited stem. (*) end.'
@@ -14628,7 +14667,10 @@ class CategoryTagGroupingTests(TestCase):
         self.assertEqual(group['q_required'], 2)
         self.assertEqual(group['q_done'], 1)
         self.assertEqual(group['incomplete'], 1)
-        self.assertIn('1/2 of any type', resp.content.decode())
+        self.assertIn('<span class="ct-num ct-any">1/2</span>', resp.content.decode())
+        focused = self.client.get('/category_tags/{0}/?category=History%20-%20European'.format(
+            self.qset.id)).content.decode()
+        self.assertIn('1/2 of any type', focused)
         resp = self.client.get('/category_overview/{0}/'.format(self.qset.id))
         row = [r for r in resp.context['overview_rows'] if r['name'] == 'History - European'][0]
         entry = row['tag_groups'][0]['tags'][0]
@@ -14999,6 +15041,23 @@ class MovedQuestionTagTests(TestCase):
     def _confirm_page(self):
         return self.client.post('/move_tossup/{0}/{1}/'.format(self.a.id, self.tu.id),
                                 {'move_sets': self.b.id})
+
+    def test_each_destination_tag_says_how_many_it_still_needs(self):
+        CategoryTag.objects.create(question_set=self.b, category_path='History - World',
+                                   name='Korea', num_tossups=1, max_tossups=1)
+        self.b_china.num_tossups = 3
+        self.b_china.save()
+        filled = Tossup.objects.create(
+            question_set=self.b, question_type=self.acf, category=self.de, author=self.owner,
+            tossup_text='t', tossup_answer='_Y_',
+            created_date=timezone.now(), last_changed_date=timezone.now())
+        self.b_china.tossups.add(filled)
+        CategoryTag.objects.get(question_set=self.b, name='Korea').tossups.add(filled)
+        resp = self._confirm_page()
+        stats = {t['tag'].name: t['stat'] for t in resp.context['dest_tags']}
+        self.assertEqual(stats['China'], {'text': '1/3 TU', 'state': 'need', 'note': 'needs 2'})
+        self.assertEqual(stats['Korea']['state'], 'full')
+        self.assertIn('1/3 TU &middot; needs 2', resp.content.decode())
 
     def test_the_edit_page_offers_the_destinations_itself(self):
         """No separate page for choosing the set: the edit page's Move set menu
@@ -15517,7 +15576,7 @@ class CategoryTagTreeTests(TestCase):
         paths = [g['path'] for g in resp.context['groups']]
         self.assertEqual(paths, ['History - European', 'Science - Biology'])
         body = resp.content.decode()
-        self.assertIn('<details class="tag-cat"', body)
+        self.assertIn('class="ct-cols ct-row"', body)
 
     def test_a_section_summarises_what_is_inside_it(self):
         resp = self.client.get('/category_tags/{0}/'.format(self.qset.id))
@@ -15603,7 +15662,8 @@ class TagAnswerPreviewTests(TestCase):
             author=owner, question_set=qset, tossup_text='t', tossup_answer='the _Black Death_',
             category=de, created_date=datetime.now(), last_changed_date=datetime.now()))
         self.client.login(username='tap_owner', password='pw')
-        body = self.client.get('/category_tags/{0}/'.format(qset.id)).content.decode()
+        body = self.client.get('/category_tags/{0}/?category=History%20-%20European'.format(
+            qset.id)).content.decode()
         self.assertIn('<span class="tag-a-kind">T:</span>', body)
         self.assertIn('the <u><b>Black Death</b></u>', body)
 
@@ -15996,7 +16056,7 @@ class CategoryTagMaximumTests(TestCase):
         """A category with no tags is the one you most need to open."""
         body = self.client.get('/category_tags/{0}/'.format(self.qset.id)).content.decode()
         self.assertIn('?category=History%20-%20European', body)
-        self.assertIn('cat-index-empty', body)
+        self.assertIn('ct-empty', body)
 
     def test_a_tagged_category_is_listed_without_the_empty_marker(self):
         self._post(max_tossups=7)

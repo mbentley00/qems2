@@ -148,7 +148,8 @@ the same thing.</p>
             <div class="mv-tags">
                 {% for t in dest_tags %}
                 <label class="mv-tag-pick"><input type="checkbox" name="tags" value="{{ t.tag.id }}"{% if t.checked %} checked{% endif %}>
-                    {% if t.tag.group_name %}<span class="mv-tag-group">{{ t.tag.group_name }}:</span> {% endif %}{{ t.tag.name }}{% if t.carried %} <span class="mv-carried">carried over</span>{% endif %}</label>
+                    {% if t.tag.group_name %}<span class="mv-tag-group">{{ t.tag.group_name }}:</span> {% endif %}{{ t.tag.name }}{% if t.carried %} <span class="mv-carried">carried over</span>{% endif %}
+                    <span class="mv-need mv-need-{{ t.stat.state }}" title="{{ t.tag.quota_summary }}">{{ t.stat.text }}{% if t.stat.note %} &middot; {{ t.stat.note }}{% endif %}</span></label>
                 {% endfor %}
             </div>
             {% else %}
@@ -208,7 +209,17 @@ the same thing.</p>
 .mv-repeats-ok { margin-bottom: 14px; }
 .mv-actions { margin-top: 14px; }
 .mv-actions .button { margin: 0 6px 0 0; }
+/* The tag's standing in the destination, so the pick goes where it is needed. */
+.mv-need { font-size: 0.78rem; font-variant-numeric: tabular-nums; border-radius: 9px;
+    padding: 0 7px; white-space: nowrap; color: var(--qx-muted, #8a8f9c);
+    background: var(--qx-elevate, #f1f2f6); }
+.mv-need-need { color: #b5470b; background: #fdeee3; font-weight: 600; }
+.mv-need-met { color: #1b5e20; background: #e6f3e8; }
+.mv-need-full { color: #a94442; background: #f6e6e5; font-weight: 600; }
 html[data-theme="dark"] .mv-tag { background: var(--qx-elevate); }
+html[data-theme="dark"] .mv-need-need { color: #f2a16b; background: #3d2416; }
+html[data-theme="dark"] .mv-need-met { color: #8fd4a8; background: #183824; }
+html[data-theme="dark"] .mv-need-full { color: #f08c8c; background: #3a2424; }
 </style>
 
 {% endblock %}
