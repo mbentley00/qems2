@@ -21,7 +21,7 @@
     <h3 class="page-header">Approved</h3>
     <div class="alert-box success">
         <strong>{{ qset.name }}</strong> is now an ordinary question set. Its join links work,
-        and it's listed if public.
+        and {% if qset.public %}it's listed publicly{% else %}it's private, so it isn't listed{% endif %}.
     </div>
     <p><a href="/edit_question_set/{{ qset.id }}/" class="button small primary">Go to set</a></p>
 
@@ -49,7 +49,8 @@
             Account created: {{ owner.user.date_joined }}<br>
             Content so far: {{ counts.tossups }} tossup{{ counts.tossups|pluralize }},
             {{ counts.bonuses }} bonus{{ counts.bonuses|pluralize:"es" }}<br>
-            Packets requested: {{ qset.num_packets }}
+            Packets requested: {{ qset.num_packets }}<br>
+            Visibility once approved: {% if qset.public %}<strong>public</strong> (listed for all users){% else %}<strong>private</strong> (not listed; join links only){% endif %}
         </p>
     </div>
 
