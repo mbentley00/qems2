@@ -1009,12 +1009,13 @@ def split_name(raw):
 
 def catalog(qset=None):
     """Known categories to match pasted names against: {top: set(first
-    subcategory segments)}. The set's own, then everything else."""
+    subcategory segments)}. Only the set's own: other sets' categories never
+    rename what the editors wrote."""
     out = {}
-    entries = DistributionEntry.objects.values_list('category', 'subcategory').distinct()
     if qset is not None:
-        own = list(qset.distribution.distributionentry_set.values_list('category', 'subcategory'))
-        entries = own + [e for e in entries if e not in own]
+        entries = list(qset.distribution.distributionentry_set.values_list('category', 'subcategory'))
+    else:
+        entries = DistributionEntry.objects.values_list('category', 'subcategory').distinct()
     for cat, sub in entries:
         if not cat or not cat.strip():
             continue
@@ -1025,8 +1026,12 @@ def catalog(qset=None):
     return out
 
 
-def _match(name, choices, cutoff=0.8):
-    """('match'|'close'|None, choice)."""
+def _match(name, choices, cutoff=0.8, contain=True):
+    """('match'|'close'|None, choice).
+
+    contain=False skips the word-containment rule: a category is never folded
+    into another just for sharing a word ("Computer Science" is not Science),
+    only respelled ("Litrature")."""
     n = _norm(name)
     if not n:
         return None, None
@@ -1044,7 +1049,7 @@ def _match(name, choices, cutoff=0.8):
     contained = [c for k, c in by_norm.items()
                  if k and (set(k.split()) <= words
                            or (words <= set(k.split()) and len(set(k.split())) - len(words) <= 1))]
-    if len(contained) == 1:
+    if contain and len(contained) == 1:
         return 'close', contained[0]
     close = difflib.get_close_matches(n, list(by_norm), n=1, cutoff=cutoff)
     if close:
@@ -1149,11 +1154,11 @@ def parse_announcement(text, known, packet_size=None):
 
     out = []
     for b in blocks:
-        kind, top = _match(b['name'], tops)
+        kind, top = _match(b['name'], tops, contain=False)
         block = {'pasted': b['name'], 'tu': b['tu'], 'bs': b['bs'], 'editor': b['editor'],
                  'description': b.get('note', ''), 'children': [], 'notes': []}
         others = [t for t in tops if t != top]
-        child_tops = [_match(c['name'], others) for c in b['children']]
+        child_tops = [_match(c['name'], others, contain=False) for c in b['children']]
         if kind is None:
             # An unknown heading over known categories ("Thought": Philosophy,
             # Social Science) is a pool.

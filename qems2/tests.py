@@ -17576,14 +17576,16 @@ class PerPacketDistributionTests(TestCase):
         resp = self.client.post('/set_distribution/{0}/paste/'.format(new.id),
                                 {'text': text, 'action': 'review'})
         self.assertContains(resp, 'Literature - American')
-        self.assertContains(resp, 'Combined: the categories indented under')
+        # Geography exists in other sets, but not this one: it is what the
+        # paste says, a sub-category of Other.
+        self.assertNotContains(resp, 'Combined: the categories indented under')
+        self.assertContains(resp, 'Other - Geography')
         self.client.post('/set_distribution/{0}/paste/'.format(new.id),
                          {'text': text, 'action': 'accept', 'resize': '0'})
         new.refresh_from_db()
         lines = {l.name: l for l in new.distribution_lines.all()}
         self.assertEqual(set(lines), {'Literature', 'Other', 'Beliefs'})
-        self.assertTrue(lines['Other'].is_pool)
-        self.assertEqual(lines['Other'].category_list(), ['Geography', 'Current Events'])
+        self.assertFalse(lines['Other'].is_pool)
         self.assertEqual(self._totals(new)['Literature'], (40, 40))
         self.assertEqual(self._totals(new)['Beliefs'], (15, 15))
         self.assertEqual(
@@ -18240,7 +18242,27 @@ class RealAnnouncementParsingTests(TestCase):
                                                 ('Geography or Current Events', 0)])
         self.assertEqual((parsed['total_tu'], parsed['total_bs']), (20, 20))
         self.assertIn('(Non-significant overlap between time periods is acceptable.)', parsed['unread'])
-        self.assertEqual(parsed['blocks'][-1]['status'], 'close')   # matched to Geography, for you to confirm
+        # Sharing a word with Geography doesn't make it Geography.
+        self.assertEqual(parsed['blocks'][-1]['status'], 'new')
+
+    def test_a_category_is_not_folded_into_one_it_shares_a_word_with(self):
+        known = {'History': set(), 'Science': {'Biology'}, 'Misc/Cross': set()}
+        parsed = dl.parse_announcement('2/0 Computer History and Culture\n2/0 Computer Science\n'
+                                       '4/0 Misc\n2/0 Sciense\n', known)
+        self.assertEqual([(b['name'], b['status']) for b in parsed['blocks']],
+                         [('Computer History and Culture', 'new'), ('Computer Science', 'new'),
+                          ('Misc', 'new'), ('Science', 'close')])
+
+    def test_only_the_sets_own_categories_are_matched(self):
+        from types import SimpleNamespace
+        mine = Distribution.objects.create(name='Mine')
+        DistributionEntry.objects.create(distribution=mine, category='Literature', subcategory='American')
+        theirs = Distribution.objects.create(name='Theirs')
+        DistributionEntry.objects.create(distribution=theirs, category='Misc/Cross', subcategory='')
+        known = dl.catalog(SimpleNamespace(distribution=mine))
+        self.assertEqual(known, {'Literature': {'American'}})
+        parsed = dl.parse_announcement('4/0 Misc/Cross\n', known)
+        self.assertEqual(parsed['blocks'][0]['status'], 'new')
 
     def test_a_flat_list_stays_flat(self):
         parsed = self.parse(self.FLAT)
