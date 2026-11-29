@@ -13,6 +13,7 @@
 
     {% block content %}
 
+    {% include "_all_questions_pager.html" %}
     <p><a href="#bonuses">Jump to bonuses</a></p>
     <div id="tossups">
         <div class="panel header radius text-center"><strong>Tossups</strong></div>
@@ -105,7 +106,15 @@
 
     <p><a href="#tossups">Jump to tossups</a></p>
     <p><a href="#bonuses">Jump to bonuses</a></p>
+    {% include "_all_questions_pager.html" %}
 
+    <style>
+    .aq-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; margin: 0 0 1rem; }
+    .aq-pager a, .aq-pager .aq-current { padding: 0.3rem 0.65rem; border: 1px solid var(--qx-border);
+        border-radius: 4px; background: var(--qx-card); font-size: 0.875rem; line-height: 1.3; }
+    .aq-pager .aq-current { background: var(--qx-primary); border-color: var(--qx-primary);
+        color: #fff; font-weight: 600; }
+    </style>
 
     {% endblock %}
     

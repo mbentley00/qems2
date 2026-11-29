@@ -1,0 +1,9 @@
+{% if page_count > 1 %}
+<nav class="aq-pager" aria-label="Pages">
+    {% if page > 1 %}<a href="?page={{ page|add:'-1' }}">&lsaquo; Newer</a>{% endif %}
+    {% for n in page_numbers %}
+        {% if n == page %}<span class="aq-current" aria-current="page">{{ n }}</span>{% else %}<a href="?page={{ n }}">{{ n }}</a>{% endif %}
+    {% endfor %}
+    {% if page < page_count %}<a href="?page={{ page|add:'1' }}">Older &rsaquo;</a>{% endif %}
+</nav>
+{% endif %}

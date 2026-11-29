@@ -103,6 +103,13 @@ class QuestionSetForm(forms.ModelForm):
             return QuestionSet._meta.get_field('discord_spoiler_chunk_max').default
         return max(40, min(600, value))
 
+    def clean_recent_questions_count(self):
+        """An empty box is the default; otherwise 1 to 500 of each kind."""
+        value = self.cleaned_data.get('recent_questions_count')
+        if not value:
+            return QuestionSet._meta.get_field('recent_questions_count').default
+        return max(1, min(500, value))
+
     def _owner_only_field(self, name):
         """Keep the stored value for a field the page only shows the owner.
 

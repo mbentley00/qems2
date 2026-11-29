@@ -1610,7 +1610,7 @@ def edit_question_set(request, qset_id):
                                           'recategorizing.').format(stranded)
                 cache.clear()
 
-                tossups, tossup_dict, bonuses, bonus_dict = get_tossup_and_bonuses_in_set(qset, question_limit=30, preview_only=True)
+                tossups, tossup_dict, bonuses, bonus_dict = get_tossup_and_bonuses_in_set(qset, question_limit=qset.recent_questions_count or 30, preview_only=True)
 
                 if qset.is_owner(user):
                     read_only = False
@@ -1657,7 +1657,7 @@ def edit_question_set(request, qset_id):
             else:
                 # Form invalid: still populate question data so the page isn't
                 # blank (and so an empty render isn't cached).
-                tossups, tossup_dict, bonuses, bonus_dict = get_tossup_and_bonuses_in_set(qset, question_limit=30, preview_only=True)
+                tossups, tossup_dict, bonuses, bonus_dict = get_tossup_and_bonuses_in_set(qset, question_limit=qset.recent_questions_count or 30, preview_only=True)
                 set_status, total_tu_req, total_bs_req, tu_needed, bs_needed, set_pct_complete = get_questions_remaining(qset)
                 writer_stats = get_writer_questions_remaining(qset, total_tu_req, total_bs_req)
                 comment_tab_list = get_comment_tab_list(tossup_dict, bonus_dict, qset=qset)
@@ -1673,7 +1673,7 @@ def edit_question_set(request, qset_id):
 
         visit_summary = _record_visit_and_summarize(user, qset)
 
-        tossups, tossup_dict, bonuses, bonus_dict = get_tossup_and_bonuses_in_set(qset, question_limit=30, preview_only=True)
+        tossups, tossup_dict, bonuses, bonus_dict = get_tossup_and_bonuses_in_set(qset, question_limit=qset.recent_questions_count or 30, preview_only=True)
 
         # create_question_set redirects here after a successful create.
         if request.GET.get('created'):
@@ -2162,17 +2162,28 @@ def view_all_questions(request, qset_id):
     qset_writers = qset.writer.all()
 
     message = ''
-    tossups = []
-    bonuses = []
     if not _is_set_member(user, qset):
         message = 'You are not authorized to view this set'
         return render(request, 'failure.html',
                                  {'message': message,
-                                  'message_class': 'alert-box alert'})        
-    else:
-        tossups, tossup_dict, bonuses, bonus_dict = get_tossup_and_bonuses_in_set(qset, question_limit=10000, preview_only=True)
-        tossups = _table_order(qset, tossups)
-        bonuses = _table_order(qset, bonuses)
+                                  'message_class': 'alert-box alert'})
+
+    # Each page holds up to ALL_QUESTIONS_PAGE_SIZE tossups and as many
+    # bonuses, newest first.
+    size = ALL_QUESTIONS_PAGE_SIZE
+    tossup_total = qset.tossup_set.count()
+    bonus_total = qset.bonus_set.count()
+    page_count = max(1, -(-max(tossup_total, bonus_total) // size))
+    try:
+        page = int(request.GET.get('page', 1))
+    except ValueError:
+        page = 1
+    page = max(1, min(page_count, page))
+
+    tossups, tossup_dict, bonuses, bonus_dict = get_tossup_and_bonuses_in_set(
+        qset, question_limit=size, preview_only=True, offset=(page - 1) * size)
+    tossups = _table_order(qset, tossups)
+    bonuses = _table_order(qset, bonuses)
 
     return render(request, 'view_all_questions.html',
         {
@@ -2180,7 +2191,14 @@ def view_all_questions(request, qset_id):
         'tossups': tossups,
         'bonuses': bonuses,
         'qset': qset,
-        'message': message})	
+        'page': page,
+        'page_count': page_count,
+        'page_numbers': range(1, page_count + 1),
+        'tossup_total': tossup_total,
+        'bonus_total': bonus_total,
+        'message': message})
+
+ALL_QUESTIONS_PAGE_SIZE = 500
 
 @login_required
 def view_all_comments(request, qset_id):

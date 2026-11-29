@@ -540,7 +540,7 @@ def attach_question_comments(tossup_dict, bonus_dict):
         if question is not None:
             question.cached_comments.append(comment)
 
-def get_tossup_and_bonuses_in_set(qset, question_limit=30, preview_only=False):
+def get_tossup_and_bonuses_in_set(qset, question_limit=30, preview_only=False, offset=0):
     """The newest questions in a set, with their comments attached.
 
     Only `question_limit` of each kind are fetched. This used to read every
@@ -551,7 +551,7 @@ def get_tossup_and_bonuses_in_set(qset, question_limit=30, preview_only=False):
     """
     tossups = []
     for tossup in (Tossup.objects.filter(question_set=qset).order_by('-id')
-                   .select_related(*QUESTION_LIST_RELATED)[:question_limit]):
+                   .select_related(*QUESTION_LIST_RELATED)[offset:offset + question_limit]):
         tossup.question_length = tossup.character_count()
         if preview_only:
             tossup.tossup_text = preview(tossup.tossup_text)
@@ -560,7 +560,7 @@ def get_tossup_and_bonuses_in_set(qset, question_limit=30, preview_only=False):
 
     bonuses = []
     for bonus in (Bonus.objects.filter(question_set=qset).order_by('-id')
-                  .select_related(*QUESTION_LIST_RELATED)[:question_limit]):
+                  .select_related(*QUESTION_LIST_RELATED)[offset:offset + question_limit]):
         bonus.question_length = bonus.character_count()
         if preview_only:
             bonus.leadin = preview(bonus.leadin)

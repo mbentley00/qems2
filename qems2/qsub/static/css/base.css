@@ -2476,14 +2476,16 @@ html[data-theme="dark"] body.app-authed a.qhead-btn { color: var(--qx-ink); }
    Display only: rich_editor.js adds these spans and the markup conversion
    ignores them, since power is applied from the (*) mark, not from bold. */
 .rich-editor .q-power { font-weight: bold; }
-/* A tossup with both a superpower and a power: the superpower stays bold and
-   the power a step lighter, so the (+) boundary shows at a glance. Question
-   text is Georgia, which has no weights between regular and bold, so the
-   semi-bold is regular weight with a hairline stroke. Exports print both as
-   bold. */
-.rich-editor .q-power.q-power-run, strong.q-power-run {
-    font-weight: normal; -webkit-text-stroke: 0.45px currentColor; }
-.rich-editor .q-power.q-superpower, strong.q-superpower { font-weight: bold; }
+/* A tossup with both a superpower and a power: both bold, as they print, and
+   the superpower on a light tint so the (+) boundary shows at a glance.
+   (Georgia has no weight between regular and bold, so a lighter power run
+   could only be faked, and the fake looked smeared.) */
+.rich-editor .q-power.q-superpower, strong.q-superpower {
+    font-weight: bold; background: #f1ebfd;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+html[data-theme="dark"] .rich-editor .q-power.q-superpower,
+html[data-theme="dark"] strong.q-superpower { background: #2e2447; }
+@media print { strong.q-superpower { background: none; } }
 /* History sits in the tab row but is its own page, so it is a link. */
 body.app-authed a.qtab-link { display: inline-flex; align-items: center; color: var(--qx-muted); text-decoration: none; }
 body.app-authed a.qtab-link:hover { color: var(--qx-ink); }

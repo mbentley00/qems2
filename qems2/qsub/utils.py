@@ -347,9 +347,9 @@ def get_formatted_question_html(line, allowUnderlines, allowParens, allowNewLine
         plusIndex = line.find(u"(+)") if allowSuperpower else -1
         powerIndex = max(starIndex, plusIndex)
         # With both marks, the superpower run (to the "(+)") and the power run
-        # (from there to the "(*)") are told apart on screen: the superpower
-        # bold, the power a step lighter (see .q-superpower/.q-power-run in
-        # base.css). Exports read both as plain bold.
+        # (from there to the "(*)") are told apart on screen: both bold, the
+        # superpower on a tint (see .q-superpower in base.css). Exports read
+        # both as plain bold.
         splitIndex = plusIndex if -1 < plusIndex < starIndex else -1
         if (powerIndex > -1):
             powerFlag = True

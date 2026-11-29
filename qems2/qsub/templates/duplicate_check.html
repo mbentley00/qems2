@@ -10,11 +10,7 @@
 
 <h3 class="page-header">Duplicate Question Check: {{ qset.name }}</h3>
 
-<div class="row">
-    <div class="small-12 columns">
-        <a href="/edit_question_set/{{ qset.id }}/" class="button secondary small">&laquo; Back to Question Set</a>
-    </div>
-</div>
+<a href="/edit_question_set/{{ qset.id }}/" class="button secondary small">&laquo; Back to Question Set</a>
 
 {% if checks_off %}
 {% comment %}
@@ -22,234 +18,218 @@ Switched off for this set rather than empty: an empty report and a report that
 never ran look identical, and the difference is the whole reason someone turned
 it off.
 {% endcomment %}
-<div class="row">
-    <div class="small-12 columns">
-        <div class="panel callout radius">
-            <h5 style="margin-top:0;">Duplicate and repeat checks are off for this set</h5>
-            {% if not read_only %}
-            <p style="margin-bottom:0;">Turn them back on with <strong>Run duplicate and repeat
-            checks</strong> on the
-            <a href="/edit_question_set/{{ qset.id }}/">set's settings</a>.</p>
-            {% else %}
-            <p style="margin-bottom:0;">An editor can turn them back on in the set's settings.</p>
-            {% endif %}
-        </div>
-    </div>
+<div class="panel">
+    <h5 style="margin-top:0;">Duplicate and repeat checks are off for this set</h5>
+    {% if not read_only %}
+    <p style="margin-bottom:0;">Turn them back on with <strong>Run duplicate and repeat
+    checks</strong> on the
+    <a href="/edit_question_set/{{ qset.id }}/">set's settings</a>.</p>
+    {% else %}
+    <p style="margin-bottom:0;">An editor can turn them back on in the set's settings.</p>
+    {% endif %}
 </div>
 {% else %}
 
-<div class="row">
-    <div class="small-12 columns">
-        <div class="panel">
-            <h5>Summary</h5>
-            <ul class="no-bullet">
-                <li><span class="label alert">{{ critical_count }} Critical</span> &mdash; Same answer with high clue overlap. Likely needs one deleted or rewritten.</li>
-                <li><span class="label warning">{{ warning_count }} Warning</span> &mdash; Same answer, same category, distinct clues. Review for variety.</li>
-                <li><span class="label">{{ info_count }} Info</span> &mdash; Same answer, different categories. Generally fine but good to know.</li>
-            </ul>
-            <p><strong>{{ total_groups }} duplicate answer group{{ total_groups|pluralize }}</strong> found across {{ total_questions }} question entries.</p>
-            <hr style="margin: 0.5rem 0;">
-            <h5>Topic Repeats</h5>
-            <ul class="no-bullet">
-                <li><span class="label alert">{{ topic_critical }} Critical</span>
-                    <span class="label warning">{{ topic_warning }} Warning</span>
-                    <span class="label">{{ topic_info }} Info</span>
-                    &middot; Different answer lines on the same topic.
-                    <a href="#topic-repeats">Jump to list</a></li>
-            </ul>
-            {% if internal_issues %}
-            <hr style="margin: 0.5rem 0;">
-            <h5>Within-Question Issues</h5>
-            <ul class="no-bullet">
-                <li><span class="label alert">{{ bonus_repeat_count }} Bonus Repeat Answer{{ bonus_repeat_count|pluralize }}</span> &mdash; A single bonus has the same answer for multiple parts.</li>
-                <li><span class="label warning">{{ clue_reuse_count }} Tossup Clue Reuse</span> &mdash; A tossup repeats similar clues across different sentences.</li>
-            </ul>
-            {% endif %}
-        </div>
-    </div>
-</div>
+<table class="dc-summary">
+    <thead>
+        <tr><th></th><th>Critical</th><th>Warning</th><th>Info</th></tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td><a href="#same-answer">Same answer</a></td>
+            <td class="{% if critical_count %}dc-critical{% else %}dc-zero{% endif %}">{{ critical_count }}</td>
+            <td class="{% if not warning_count %}dc-zero{% endif %}">{{ warning_count }}</td>
+            <td class="{% if not info_count %}dc-zero{% endif %}">{{ info_count }}</td>
+        </tr>
+        <tr>
+            <td><a href="#topic-repeats">Same topic</a></td>
+            <td class="{% if topic_critical %}dc-critical{% else %}dc-zero{% endif %}">{{ topic_critical }}</td>
+            <td class="{% if not topic_warning %}dc-zero{% endif %}">{{ topic_warning }}</td>
+            <td class="{% if not topic_info %}dc-zero{% endif %}">{{ topic_info }}</td>
+        </tr>
+        {% if internal_issues %}
+        <tr>
+            <td><a href="#within-question">Within a question</a></td>
+            <td class="{% if bonus_repeat_count %}dc-critical{% else %}dc-zero{% endif %}">{{ bonus_repeat_count }}</td>
+            <td class="{% if not clue_reuse_count %}dc-zero{% endif %}">{{ clue_reuse_count }}</td>
+            <td class="dc-zero">0</td>
+        </tr>
+        {% endif %}
+    </tbody>
+</table>
+
+<h4 class="page-header dc-section" id="same-answer">Same Answer</h4>
 
 {% if not groups %}
-    <div class="row">
-        <div class="small-12 columns">
-            <div class="panel callout">
-                <p>No duplicate answers detected in this question set.</p>
-            </div>
-        </div>
-    </div>
+    <p class="dc-empty">No duplicate answers</p>
 {% endif %}
 
 {% if dup_shown and dup_shown < total_groups %}
-<div class="row"><div class="small-12 columns">
-    <div class="panel callout"><p>Showing the {{ dup_shown }} highest-severity duplicate groups of
-    {{ total_groups }}. The summary above counts them all.</p></div>
-</div></div>
+    <p class="dc-empty">Showing the {{ dup_shown }} most severe of {{ total_groups }}</p>
 {% endif %}
+
 {% for group in groups %}
-    <div class="row">
-        <div class="small-12 columns">
-            <div class="panel" style="border-left: 4px solid {% if group.severity == 'critical' %}#f04124{% elif group.severity == 'warning' %}#e99002{% else %}#008cba{% endif %}; margin-bottom: 1rem;">
-                <div class="row">
-                    <div class="small-12 columns">
-                        <h5 style="margin-bottom: 0.5rem;">
-                            {% if group.severity == 'critical' %}
-                                <span class="label alert">Critical</span>
-                            {% elif group.severity == 'warning' %}
-                                <span class="label warning">Warning</span>
-                            {% else %}
-                                <span class="label">Info</span>
-                            {% endif %}
-                            &ldquo;{{ group.answer }}&rdquo;
-                            <small>({{ group.entry_total }} question{{ group.entry_total|pluralize }}{% if group.entries_truncated %}, first {{ group.entries|length }} shown{% endif %}{% if group.pairs_sampled %}; overlap measured on {{ group.compared_count }} of them{% endif %})</small>
-                        </h5>
-                    </div>
-                </div>
-                <table class="table-striped" style="width: 100%; margin-top: 0.5rem;">
-                    <thead>
-                        <tr>
-                            <th>Type</th>
-                            {% if has_packets %}<th>Packet</th>{% endif %}
-                            <th>Answer</th>
-                            <th>Category</th>
-                            <th>Author</th>
-                            <th style="width: 40%;">Text Preview</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% autoescape off %}
-                        {% for entry in group.entries %}
-                            <tr>
-                                <td>
-                                    {% if entry.type == 'tossup' %}
-                                        <a href="/edit_tossup/{{ entry.id }}/">Tossup</a>
-                                    {% else %}
-                                        <a href="/edit_bonus/{{ entry.id }}/">Bonus {{ entry.part_label }}</a>
-                                    {% endif %}
-                                </td>
-                                {% if has_packets %}<td>{{ entry.packet }}</td>{% endif %}
-                                <td>{{ entry.answer_html }}</td>
-                                <td>{{ entry.category_str }}</td>
-                                <td>{{ entry.author|escape }}</td>
-                                <td><small>{{ entry.preview_html }}</small></td>
-                            </tr>
-                        {% endfor %}
-                        {% endautoescape %}
-                    </tbody>
-                </table>
-                {% if group.severity == 'critical' %}
-                    <p style="margin-top: 0.5rem; margin-bottom: 0;"><small>
-                        {% for pair in group.pairs %}
-                            {% if pair.severity == 'critical' %}
-                                Clue overlap between #{{ pair.entry_a|add:"1" }} and #{{ pair.entry_b|add:"1" }}: {{ pair.similarity_pct }}%{% if not forloop.last %};{% endif %}
-                            {% endif %}
-                        {% endfor %}
-                    </small></p>
-                {% endif %}
-            </div>
+    <div class="panel dc-group">
+        <div class="dc-head">
+            <span class="dc-name">{{ group.answer }}</span>
+            <span class="dc-meta">
+                <span{% if group.severity == 'critical' %} class="dc-critical"{% endif %}>{{ group.severity|capfirst }}</span>
+                &middot; {{ group.entry_total }} question{{ group.entry_total|pluralize }}{% if group.entries_truncated %}, first {{ group.entries|length }} shown{% endif %}{% if group.pairs_sampled %}; overlap measured on {{ group.compared_count }}{% endif %}
+            </span>
         </div>
+        <table class="table-striped dc-table">
+            <thead>
+                <tr>
+                    <th>Type</th>
+                    {% if has_packets %}<th>Packet</th>{% endif %}
+                    <th>Answer</th>
+                    <th>Category</th>
+                    <th>Author</th>
+                    <th style="width: 40%;">Text Preview</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% autoescape off %}
+                {% for entry in group.entries %}
+                    <tr>
+                        <td>
+                            {% if entry.type == 'tossup' %}
+                                <a href="/edit_tossup/{{ entry.id }}/">Tossup</a>
+                            {% else %}
+                                <a href="/edit_bonus/{{ entry.id }}/">Bonus {{ entry.part_label }}</a>
+                            {% endif %}
+                        </td>
+                        {% if has_packets %}<td>{{ entry.packet }}</td>{% endif %}
+                        <td>{{ entry.answer_html }}</td>
+                        <td>{{ entry.category_str }}</td>
+                        <td>{{ entry.author|escape }}</td>
+                        <td class="dc-preview">{{ entry.preview_html }}</td>
+                    </tr>
+                {% endfor %}
+                {% endautoescape %}
+            </tbody>
+        </table>
+        {% if group.severity == 'critical' %}
+            <p class="dc-foot">
+                {% for pair in group.pairs %}
+                    {% if pair.severity == 'critical' %}
+                        Clue overlap between #{{ pair.entry_a|add:"1" }} and #{{ pair.entry_b|add:"1" }}: {{ pair.similarity_pct }}%{% if not forloop.last %};{% endif %}
+                    {% endif %}
+                {% endfor %}
+            </p>
+        {% endif %}
     </div>
 {% endfor %}
 
-<h4 class="page-header" style="margin-top: 2rem;" id="topic-repeats">Topic Repeats</h4>
+<h4 class="page-header dc-section" id="topic-repeats">Topic Repeats</h4>
 
 {% if topic_truncated %}
-    <div class="row"><div class="small-12 columns">
-        <div class="panel callout"><p>Showing the {{ topic_shown }} most severe topic repeats of {{ topic_total }}. Resolve these to see the rest.</p></div>
-    </div></div>
+    <p class="dc-empty">Showing the {{ topic_shown }} most severe of {{ topic_total }}</p>
 {% endif %}
 
 {% if not topic_groups %}
-    <div class="row">
-        <div class="small-12 columns">
-            <div class="panel callout"><p>No repeated topics detected across different answer lines.</p></div>
-        </div>
-    </div>
+    <p class="dc-empty">No repeated topics</p>
 {% endif %}
 
 {% for group in topic_groups %}
-    <div class="row">
-        <div class="small-12 columns">
-            <div class="panel" style="border-left: 4px solid {% if group.severity == 'critical' %}#f04124{% elif group.severity == 'warning' %}#e99002{% else %}#008cba{% endif %}; margin-bottom: 1rem;">
-                <h5 style="margin-bottom: 0.25rem;">
-                    {% if group.severity == 'critical' %}
-                        <span class="label alert">Critical</span>
-                    {% elif group.severity == 'warning' %}
-                        <span class="label warning">Warning</span>
-                    {% else %}
-                        <span class="label">Info</span>
-                    {% endif %}
-                    <span class="label secondary">{{ group.kind }}</span>
-                    &ldquo;{{ group.label }}&rdquo;
-                </h5>
-                <p style="margin-bottom: 0.5rem;"><small>{{ group.note }}</small></p>
-                <table class="table-striped" style="width: 100%; margin-top: 0.5rem;">
-                    <thead>
-                        <tr>
-                            <th>Question</th>
-                            {% if has_packets %}<th>Packet</th>{% endif %}
-                            <th>Answer</th>
-                            <th>Category</th>
-                            <th>Author</th>
-                            <th style="width: 35%;">Text Preview</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% autoescape off %}
-                        {% for entry in group.entries %}
-                            <tr>
-                                <td>
-                                    {% if entry.type == 'tossup' %}
-                                        <a href="/edit_tossup/{{ entry.id }}/">Tossup</a>
-                                    {% else %}
-                                        <a href="/edit_bonus/{{ entry.id }}/">Bonus{% if entry.part_label %} {{ entry.part_label }}{% endif %}</a>
-                                    {% endif %}
-                                </td>
-                                {% if has_packets %}<td>{{ entry.location }}</td>{% endif %}
-                                <td>{{ entry.answer_html }}</td>
-                                <td>{{ entry.category_str }}</td>
-                                <td>{{ entry.author|escape }}</td>
-                                <td><small>{{ entry.preview_html }}</small></td>
-                            </tr>
-                        {% endfor %}
-                        {% endautoescape %}
-                    </tbody>
-                </table>
-            </div>
+    <div class="panel dc-group">
+        <div class="dc-head">
+            <span class="dc-name">{{ group.label }}</span>
+            <span class="dc-meta">
+                <span{% if group.severity == 'critical' %} class="dc-critical"{% endif %}>{{ group.severity|capfirst }}</span>
+                &middot; {{ group.kind }}
+            </span>
         </div>
+        <table class="table-striped dc-table">
+            <thead>
+                <tr>
+                    <th>Question</th>
+                    {% if has_packets %}<th>Packet</th>{% endif %}
+                    <th>Answer</th>
+                    <th>Category</th>
+                    <th>Author</th>
+                    <th style="width: 40%;">Text Preview</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% autoescape off %}
+                {% for entry in group.entries %}
+                    <tr>
+                        <td>
+                            {% if entry.type == 'tossup' %}
+                                <a href="/edit_tossup/{{ entry.id }}/">Tossup</a>
+                            {% else %}
+                                <a href="/edit_bonus/{{ entry.id }}/">Bonus{% if entry.part_label %} {{ entry.part_label }}{% endif %}</a>
+                            {% endif %}
+                        </td>
+                        {% if has_packets %}<td>{{ entry.location }}</td>{% endif %}
+                        <td>{{ entry.answer_html }}</td>
+                        <td>{{ entry.category_str }}</td>
+                        <td>{{ entry.author|escape }}</td>
+                        <td class="dc-preview">{{ entry.preview_html }}</td>
+                    </tr>
+                {% endfor %}
+                {% endautoescape %}
+            </tbody>
+        </table>
     </div>
 {% endfor %}
 
 {% if internal_issues %}
-    <h4 class="page-header" style="margin-top: 2rem;">Within-Question Issues</h4>
+    <h4 class="page-header dc-section" id="within-question">Within a Question</h4>
 
     {% for issue in internal_issues %}
-        <div class="row">
-            <div class="small-12 columns">
-                <div class="panel" style="border-left: 4px solid {% if issue.severity == 'critical' %}#f04124{% else %}#e99002{% endif %}; margin-bottom: 1rem;">
-                    <div class="row">
-                        <div class="small-12 columns">
-                            <h5 style="margin-bottom: 0.5rem;">
-                                {% if issue.severity == 'critical' %}
-                                    <span class="label alert">Critical</span>
-                                {% else %}
-                                    <span class="label warning">Warning</span>
-                                {% endif %}
-                                {% if issue.question_type == 'bonus' %}
-                                    <a href="/edit_bonus/{{ issue.question_id }}/">Bonus #{{ issue.question_id }}</a>
-                                {% else %}
-                                    <a href="/edit_tossup/{{ issue.question_id }}/">Tossup #{{ issue.question_id }}</a>
-                                {% endif %}
-                                <small>{{ issue.category_str }} &mdash; {{ issue.author }}</small>
-                            </h5>
-                            <p style="margin-bottom: 0;">{{ issue.description }}</p>
-                        </div>
-                    </div>
-                </div>
+        <div class="panel dc-group">
+            <div class="dc-head">
+                <span class="dc-name">
+                    {% if issue.question_type == 'bonus' %}
+                        <a href="/edit_bonus/{{ issue.question_id }}/">Bonus #{{ issue.question_id }}</a>
+                    {% else %}
+                        <a href="/edit_tossup/{{ issue.question_id }}/">Tossup #{{ issue.question_id }}</a>
+                    {% endif %}
+                </span>
+                <span class="dc-meta">
+                    <span{% if issue.severity == 'critical' %} class="dc-critical"{% endif %}>{{ issue.severity|capfirst }}</span>
+                    &middot; {{ issue.category_str }} &middot; {{ issue.author }}
+                </span>
             </div>
+            <p style="margin-bottom: 0;">{{ issue.description }}</p>
         </div>
     {% endfor %}
 {% endif %}
 
 {% endif %}
+
+<style>
+.app-content table.dc-summary { width: auto; }
+.app-content table.dc-summary th, .app-content table.dc-summary td { padding: 0.45rem 0.8rem; }
+html[data-theme="dark"] .app-content table.dc-summary td.dc-zero,
+html[data-theme="dark"] .app-content .panel p.dc-foot,
+html[data-theme="dark"] .app-content p.dc-empty { color: var(--qx-muted); }
+.app-content table.dc-summary th:not(:first-child),
+.app-content table.dc-summary td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+@media (min-width: 601px) {
+    .app-content table.dc-summary td:first-child { padding-right: 2.5rem; }
+}
+@media (max-width: 600px) {
+    .app-content table.dc-summary { width: fit-content; max-width: 100%; }
+    .app-content table.dc-summary th, .app-content table.dc-summary td { padding: 0.4rem 0.45rem; font-size: 0.8rem; }
+}
+.app-content .dc-summary td.dc-zero { color: var(--qx-muted); }
+.app-content .dc-critical, .app-content .dc-summary td.dc-critical { color: #b42318; font-weight: 600; }
+html[data-theme="dark"] .app-content .dc-critical,
+html[data-theme="dark"] .app-content table.dc-summary td.dc-critical { color: #f97066; }
+.dc-section { margin-top: 1.75rem !important; scroll-margin-top: 80px; }
+.app-content p.dc-empty { color: var(--qx-muted); font-size: 0.95rem; }
+.app-content .panel.dc-group { margin-bottom: 1rem; }
+.dc-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 0.15rem 1.25rem; margin-bottom: 0.75rem; }
+.dc-name { font-size: 1.05rem; font-weight: 600; color: var(--qx-ink); }
+.dc-meta { font-size: 0.85rem; color: var(--qx-muted); }
+.dc-table { width: 100%; margin-bottom: 0; }
+.app-content .dc-table td { font-size: 0.875rem; line-height: 1.4; vertical-align: top; }
+.app-content .dc-table td.dc-preview { font-size: 0.8rem; line-height: 1.45; }
+.app-content p.dc-foot { margin: 0.6rem 0 0; font-size: 0.8rem; color: var(--qx-muted); }
+</style>
 
 {% endblock %}

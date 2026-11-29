@@ -476,6 +476,9 @@ class QuestionSet (models.Model):
     # every row. Blank means the default set.
     question_table_columns = models.TextField(blank=True, default='')
     question_table_random_order = models.BooleanField(default=False)
+    # How many tossups and how many bonuses the set page's Recent Questions
+    # tab lists.
+    recent_questions_count = models.PositiveIntegerField(default=30, blank=True)
 
     # (key, label, on by default). Order here is the order on screen.
     QUESTION_TABLE_COLUMNS = [

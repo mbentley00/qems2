@@ -10023,6 +10023,96 @@ class ShuffledQuestionTableTests(TestCase):
         self.assertGreater(len(seen), 1)
 
 
+class RecentAndAllQuestionsPagingTests(TestCase):
+    """The owner picks how many questions Recent Questions lists, that tab
+    shows each question's length, and All Questions pages a big set."""
+
+    def setUp(self):
+        QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
+        self.acf = QuestionType.objects.get(question_type=ACF_STYLE_TOSSUP)
+        self.ou = User.objects.create_user('rq_owner', password='pw', email='rq@t.com')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.dist = Distribution.objects.create(name='rq dist')
+        self.de = DistributionEntry.objects.create(
+            distribution=self.dist, category='Science', subcategory='Biology')
+        self.qset = QuestionSet.objects.create(
+            name='RQ Set', date=timezone.now(), host='h', address='', owner=self.owner,
+            num_packets=1, distribution=self.dist)
+        self.owner.question_set_editor.add(self.qset)
+        SetWideDistributionEntry.objects.create(
+            question_set=self.qset, dist_entry=self.de, num_tossups=40, num_bonuses=0)
+        now = datetime.now()
+        Tossup.objects.bulk_create([
+            Tossup(author=self.owner, question_set=self.qset, question_type=self.acf,
+                   category=self.de, question_number=n,
+                   tossup_text='Stem {0}. (*) end.'.format(n),
+                   tossup_answer='_Answer{0}_'.format(n),
+                   created_date=now, last_changed_date=now)
+            for n in range(1, 41)])
+        self.client.login(username='rq_owner', password='pw')
+
+    def _ids(self, url):
+        import re
+        body = self.client.get(url).content.decode('utf-8')
+        return body, {int(i) for i in re.findall(r'/edit_tossup/(\d+)', body)}
+
+    def _save(self, **extra):
+        data = {'name': self.qset.name, 'date': '2026-08-01', 'distribution': self.dist.id,
+                'num_packets': 1, 'max_acf_tossup_length': 750, 'max_acf_bonus_length': 400}
+        data.update(extra)
+        return self.client.post('/edit_question_set/{0}/'.format(self.qset.id), data)
+
+    def test_recent_questions_defaults_to_thirty_and_can_be_changed(self):
+        url = '/edit_question_set/{0}/'.format(self.qset.id)
+        body, ids = self._ids(url)
+        self.assertEqual(len(ids), 30)
+        self.assertIn('recent_questions_count', body)
+        self._save(recent_questions_count=12)
+        self.qset.refresh_from_db()
+        self.assertEqual(self.qset.recent_questions_count, 12)
+        newest = set(Tossup.objects.filter(question_set=self.qset)
+                     .order_by('-id').values_list('id', flat=True)[:12])
+        self.assertEqual(self._ids(url)[1], newest)
+
+    def test_an_unusable_count_is_brought_back_into_range(self):
+        for sent, stored in ((0, 30), ('', 30), (-3, 30), (5000, 500)):
+            self._save(recent_questions_count=sent)
+            self.qset.refresh_from_db()
+            self.assertEqual(self.qset.recent_questions_count, stored, msg=repr(sent))
+
+    def test_recent_questions_has_a_length_column(self):
+        body = self.client.get('/edit_question_set/{0}/'.format(self.qset.id)).content.decode()
+        table = body[body.index('id="tossup-table"'):body.index('id="bonus-table"')]
+        self.assertIn('<th>Length</th>', table)
+        tu = Tossup.objects.filter(question_set=self.qset).order_by('-id').first()
+        self.assertIn('<td>{0}</td>'.format(tu.character_count()), table)
+
+    def test_all_questions_pages_by_page_size(self):
+        from qems2.qsub import views
+        url = '/view_all_questions/{0}/'.format(self.qset.id)
+        old = views.ALL_QUESTIONS_PAGE_SIZE
+        views.ALL_QUESTIONS_PAGE_SIZE = 15
+        try:
+            pages = [self._ids(url + '?page={0}'.format(n)) for n in (1, 2, 3)]
+            for body, ids in pages:
+                self.assertIn('class="aq-pager"', body)
+                self.assertIn('aria-current="page">', body)
+            self.assertEqual([len(ids) for _b, ids in pages], [15, 15, 10])
+            union = set().union(*(ids for _b, ids in pages))
+            self.assertEqual(union, set(Tossup.objects.filter(question_set=self.qset)
+                                        .values_list('id', flat=True)))
+            # Out of range or junk lands on a real page.
+            self.assertEqual(self._ids(url + '?page=99')[1], pages[2][1])
+            self.assertEqual(self._ids(url + '?page=x')[1], pages[0][1])
+        finally:
+            views.ALL_QUESTIONS_PAGE_SIZE = old
+
+    def test_a_set_that_fits_on_one_page_has_no_pager(self):
+        body, ids = self._ids('/view_all_questions/{0}/'.format(self.qset.id))
+        self.assertEqual(len(ids), 40)
+        self.assertNotIn('aq-pager"', body)
+
+
 class FreeformAuthorTests(TestCase):
     """A question can be credited to someone who has no account -- a guest
     writer, or one carried in from another set. The account still owns the row:
