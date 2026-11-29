@@ -22,7 +22,7 @@
 <ul class="button-group even">
     <li><a class="button primary" href="/add_tossups/{{ qset.id }}">Switch to adding a tossup</a></li>
 </ul>
-<form action="" method="post" id="add-bonuses">
+<form action="" method="post" id="add-bonuses"{% if request.method == "POST" %} data-unsaved{% endif %}>
     {% csrf_token %}
     {{ form.non_field_errors }}
     {% if not read_only %}

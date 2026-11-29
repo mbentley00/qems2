@@ -22,7 +22,7 @@
     {% endif %}
     {% include "_dup_warning.html" %}
 {% endautoescape %}
-<form action="" method="post" id="add-tossups">
+<form action="" method="post" id="add-tossups"{% if request.method == "POST" %} data-unsaved{% endif %}>
     {% csrf_token %}
     {{ form.non_field_errors }}
     {% if not read_only %}

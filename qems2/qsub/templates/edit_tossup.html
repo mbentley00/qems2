@@ -66,7 +66,7 @@ button in the question panel brings it back.
     {% endautoescape %}
     </div>
 {% endif %}
-<form action="" method="post" class="clearfix" id="edit-tossup">
+<form action="" method="post" class="clearfix" id="edit-tossup"{% if request.method == "POST" and not read_only and 'warning' in message_class %} data-unsaved{% endif %}>
     {% csrf_token %}
     {{ form.non_field_errors }}
 

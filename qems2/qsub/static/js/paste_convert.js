@@ -1502,14 +1502,17 @@ $(function () {
     // document order. Keeping one value per name meant the last field's value
     // was compared against all of them, and a question with (say) the first of
     // its three tags ticked read as edited from the moment it loaded.
-    function snapshotEditForm() {
-        initialValues = {};
-        if (!$editForm.length) { return; }
-        $editForm.find('input, textarea, select').each(function () {
+    function formSnapshot($form) {
+        var values = {};
+        $form.find('input, textarea, select').each(function () {
             var name = $(this).attr('name');
             if (!name) { return; }
-            (initialValues[name] = initialValues[name] || []).push(fieldValue(this));
+            (values[name] = values[name] || []).push(fieldValue(this));
         });
+        return values;
+    }
+    function snapshotEditForm() {
+        initialValues = $editForm.length ? formSnapshot($editForm) : {};
     }
     snapshotEditForm();
 
@@ -1540,19 +1543,23 @@ $(function () {
 
     function hasUnsavedChanges() {
         if (!$editForm.length) { return false; }
+        return formDiffers($editForm, initialValues);
+    }
+
+    function formDiffers($form, initial) {
         var seen = {}, dirty = false;
-        $editForm.find('input, textarea, select').each(function () {
+        $form.find('input, textarea, select').each(function () {
             var name = $(this).attr('name');
-            if (!name || !(name in initialValues)) { return; }
+            if (!name || !(name in initial)) { return; }
             var index = seen[name] = (seen[name] === undefined ? 0 : seen[name] + 1);
             // A field that was not there when the snapshot was taken (a row
             // added to a structured answer) is itself a change.
-            if (initialValues[name][index] !== fieldValue(this)) { dirty = true; }
+            if (initial[name][index] !== fieldValue(this)) { dirty = true; }
         });
         // ... and so is one that has gone (a row removed).
-        Object.keys(initialValues).forEach(function (name) {
+        Object.keys(initial).forEach(function (name) {
             var now = seen[name] === undefined ? 0 : seen[name] + 1;
-            if (now < initialValues[name].length) { dirty = true; }
+            if (now < initial[name].length) { dirty = true; }
         });
         return dirty;
     }
@@ -1631,6 +1638,54 @@ $(function () {
     }
     setupSaveBar();
 
+    // ---- Leaving with unsaved changes ------------------------------------
+    //
+    // Closing the tab, reloading, or following a link away from a question
+    // being written or edited asks first if anything on it is unsaved.
+    // Submitting the question's own form is how you save, so that never
+    // asks -- unless another handler called the submit off.
+    var leaveOk = false;
+    function setupLeaveGuard() {
+        var $form = $('#edit-tossup, #edit-bonus, #add-tossups, #add-bonuses').first();
+        if (!$form.length || !$form.find('textarea').length) { return; }
+        // The page came back from a save that failed: the form holds what
+        // was typed, and none of it is stored.
+        var failedSave = $form.is('[data-unsaved]');
+        var $unified = $('#unified-bonus-text');
+        var initial = null, unifiedInitial = null, submitting = false;
+
+        function dirty() {
+            if (failedSave) { return true; }
+            if (initial === null) { return false; }
+            return formDiffers($form, initial) ||
+                (unifiedInitial !== null && $unified.val() !== unifiedInitial);
+        }
+
+        // Same baseline as the save bar: after the rich editors' round trip.
+        setTimeout(function () {
+            if ($form.is($editForm)) { rebaselineEditForm(); }
+            else if (window.QemsRichEditor && window.QemsRichEditor.syncAllDown) {
+                window.QemsRichEditor.syncAllDown();
+            }
+            initial = formSnapshot($form);
+            unifiedInitial = $unified.length ? $unified.val() : null;
+        }, 0);
+
+        // Bound on the document so it runs after the form's own submit
+        // handlers, any of which may still cancel the save.
+        $(document).on('submit', function (e) {
+            if (e.target === $form[0] && !e.isDefaultPrevented()) { submitting = true; }
+        });
+
+        $(window).on('beforeunload', function (e) {
+            if (submitting || leaveOk || !dirty()) { return; }
+            e.preventDefault();
+            if (e.originalEvent) { e.originalEvent.returnValue = ''; }
+            return 'You have unsaved changes.';
+        });
+    }
+    setupLeaveGuard();
+
     // Warn before posting a top-level comment if there are unsaved question changes
     $(document).on('submit', 'form:has(input[name="next"])', function (e) {
         if (hasUnsavedChanges()) {
@@ -1638,6 +1693,9 @@ $(function () {
                 e.preventDefault();
                 return false;
             }
+            // Already asked; don't ask again on the way out.
+            leaveOk = true;
+            setTimeout(function () { leaveOk = false; }, 1000);
         }
     });
 
