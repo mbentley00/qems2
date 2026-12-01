@@ -1299,4 +1299,7 @@ $(function () {
     });
 
     shareToolbars();
+    // The fields were kept hidden until now (see base.html) so the raw
+    // textarea never shows before the rich editor replaces it.
+    document.documentElement.classList.remove('qx-rich-pending');
 });

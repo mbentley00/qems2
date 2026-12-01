@@ -146,6 +146,13 @@
 }
 
 /* Rich text question entry */
+html.qx-rich-pending #id_tossup_text, html.qx-rich-pending #id_tossup_answer,
+html.qx-rich-pending #id_leadin, html.qx-rich-pending #id_part1_text,
+html.qx-rich-pending #id_part1_answer, html.qx-rich-pending #id_part2_text,
+html.qx-rich-pending #id_part2_answer, html.qx-rich-pending #id_part3_text,
+html.qx-rich-pending #id_part3_answer, html.qx-rich-pending #id_questions,
+html.qx-rich-pending .sa-primary-input, html.qx-rich-pending .sa-text,
+html.qx-rich-pending .sa-instruction { visibility: hidden; }
 .rich-editor-wrapper {
     margin-bottom: 1em;
     /* The special-characters panel is positioned against this. */

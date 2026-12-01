@@ -10,12 +10,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
 
     <link rel="stylesheet" href="{% static 'css/app.min.css' %}">
-    <link rel="stylesheet" href="{% static 'css/base.css' %}?v=108">
+    <link rel="stylesheet" href="{% static 'css/base.css' %}?v=109">
     <link rel="stylesheet" href="{% static 'fontawesome/css/all.min.css' %}">
 
     {# Apply saved sidebar-collapsed + theme preferences before first paint (shared across tabs via localStorage). #}
     <script>try{if(window.innerWidth>900&&localStorage.getItem('qx_sidebar_collapsed')==='1'){document.documentElement.classList.add('app-sidebar-collapsed');}}catch(e){}
-    try{if(localStorage.getItem('qx_theme')==='dark'){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}</script>
+    try{if(localStorage.getItem('qx_theme')==='dark'){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}
+    {# Question fields stay hidden until rich_editor.js swaps them for the rich editor, so the raw textarea never flashes; load is the fallback. #}
+    document.documentElement.classList.add('qx-rich-pending');
+    window.addEventListener('load',function(){document.documentElement.classList.remove('qx-rich-pending');});</script>
 
     {% comment %}
     The set you are in colours the tab, when it has been given a colour: two
@@ -278,7 +281,7 @@
 {% endif %}
 
     <script src="{% static 'js/paste_convert.js' %}?v=50"></script>
-    <script src="{% static 'js/rich_editor.js' %}?v=34"></script>
+    <script src="{% static 'js/rich_editor.js' %}?v=35"></script>
     <script src="{% static 'js/comment_strike.js' %}?v=3"></script>
     <script src="{% static 'js/qbreader_lookup.js' %}?v=2"></script>
     <script src="{% static 'foundation/js/foundation.min.js' %}"></script>
