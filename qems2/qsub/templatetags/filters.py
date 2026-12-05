@@ -20,6 +20,15 @@ def lookup(dict, key):
 def tossup_or_bonus(type):
     return str(type)
 
+@register.filter(name='can_head_edit')
+def can_head_edit(qset, writer):
+    """True if the set uses head-edited status and the writer may mark it."""
+    try:
+        return bool(qset.head_edit_status) and qset.is_head_editor(writer)
+    except Exception:
+        return False
+
+
 @register.filter(name='is_set_owner')
 def is_set_owner(qset, writer):
     """True if the writer is the set's owner or a co-owner (used to gate the

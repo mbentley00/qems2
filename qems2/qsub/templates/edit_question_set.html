@@ -210,10 +210,17 @@
         .editor-tag-cat { background: #e3f0e4; color: #1b5e20; }
         .editor-tag .editor-tag-del { margin-left: 5px; color: #99a; font-weight: bold; text-decoration: none; }
         .editor-tag .editor-tag-del:hover { color: #c0392b; }
-        .editor-tag-add { display: block; margin-top: 5px; white-space: nowrap; }
+        /* Wraps inside its cell: on one unbreakable line the three controls
+           ran into the Actions column beside them. */
+        .editor-tag-add { display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+            margin-top: 5px; max-width: 16rem; }
+        .editor-tag-add .button { margin: 0; }
         .editor-tag-add select, .editor-tag-add input { display: inline-block; width: auto; height: auto;
             margin: 0 4px 0 0; padding: 2px 4px; font-size: 0.8em; }
         .editor-tag-add .editor-tag-free-input { max-width: 110px; }
+        /* width:auto sizes a select to its longest option, and a full category
+           path ran the cell off the side of the table. */
+        .editor-tag-add .editor-tag-cat-select { max-width: 9.5rem; }
         /* The overview's actions. One row per group rather than one full-width
            panel per link: nine stacked panels made a short list of links look
            like a long page, and buried the one thing everybody can use. */
@@ -487,6 +494,10 @@
                 <input type="hidden" name="archived_shown" value="1">
                 <label class="set-info-check">{{ form.archived }}
                     <span>Archived</span></label>
+                {% comment %}Head-edited status: a pass after the editors', marked by head editors and owners. Owner-only, with a marker (see QuestionSetForm.clean_head_edit_status).{% endcomment %}
+                <input type="hidden" name="head_edit_shown" value="1">
+                <label class="set-info-check">{{ form.head_edit_status }}
+                    <span>Keep track of head editor edits separately from subject editor</span></label>
                 {% endif %}
                 {% comment %}
                 Swatches rather than a colour input: the point is telling two
@@ -516,6 +527,8 @@
             <div class="set-info-checks">
                 <label class="set-info-check">{{ form.char_count_ignores_pronunciation_guides }}
                     <span>Character counts ignore pronunciation guides</span></label>
+                <label class="set-info-check">{{ form.pg_quotes }}
+                    <span>Pronunciation guides in quotes: (&ldquo;DID-er-OW&rdquo;)</span></label>
                 <label class="set-info-check">{{ form.guides_require_quotes }}
                     <span>Only quoted parentheses are pronunciation guides</span></label>
                 <label class="set-info-check">{{ form.tossups_only }}
@@ -707,6 +720,7 @@
         {% if role == "editor" %}
             <ul class="button-group even">
                 <li><a href="/add_co_owner/{{ qset.id }}" class="button primary" id="btn-add-co-owner"><i class="fa fa-plus-circle"></i> Add a Co-owner</a></li>
+                <li><a href="/add_editor/{{ qset.id }}/?head=1" class="button primary" id="btn-add-head-editor"><i class="fa fa-plus-circle"></i> Add a Head Editor</a></li>
                 <li><a href="/add_editor/{{ qset.id }}" class="button primary" id="btn-add-editor"><i class="fa fa-plus-circle"></i> Add an Editor</a></li>
                 <li><a href="/add_writer/{{ qset.id }}" class="button primary"><i class="fa fa-plus-circle"></i> Add a Writer</a></li>
                 <li><a href="/add_proofreader/{{ qset.id }}/" class="button primary"><i class="fa fa-plus-circle"></i> Add a Proofreader</a></li>
@@ -875,11 +889,13 @@
                         {% elif qset|is_set_owner:user and writer.writer.id not in group_granted_ids %}
                         <select class="member-role-select" data-writer-id="{{ writer.writer.id }}" data-qset-id="{{ qset.id }}" aria-label="Role of {{ writer.writer.user.username }}">
                             <option value="co-owner"{% if writer.writer in qset.co_owners.all %} selected{% endif %}>Co-owner</option>
-                            <option value="editor"{% if writer.writer not in qset.co_owners.all and writer.writer in editors %} selected{% endif %}>Editor</option>
+                            <option value="head-editor"{% if writer.writer not in qset.co_owners.all and writer.writer in editors and writer.writer in head_editors %} selected{% endif %}>Head editor</option>
+                            <option value="editor"{% if writer.writer not in qset.co_owners.all and writer.writer in editors and writer.writer not in head_editors %} selected{% endif %}>Editor</option>
                             <option value="writer"{% if writer.writer not in editors and writer.writer in writers %} selected{% endif %}>Writer</option>
                             <option value="proofreader"{% if writer.writer in proofreaders %} selected{% endif %}>Proofreader</option>
                         </select>
                         {% elif writer.writer in qset.co_owners.all %}Co-owner
+                        {% elif writer.writer in editors and writer.writer in head_editors %}Head editor
                         {% elif writer.writer in editors %}Editor
                         {% elif writer.writer in writers %}Writer
                         {% elif writer.writer in proofreaders %}Proofreader

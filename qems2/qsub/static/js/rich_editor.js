@@ -78,6 +78,85 @@ $(function () {
         return html;
     }
 
+    /* ---------- The caret takes the formatting before it (as Word does) ---------- */
+
+    var NAV_KEYS = {ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1,
+                    Home: 1, End: 1, PageUp: 1, PageDown: 1};
+
+    // The caret may move across these: what they change is how text looks.
+    // The power run's tint is display-only (repainted from the (*) mark) and
+    // counts as formatting too. Anything else -- a guide's target or the guide
+    // itself, a note, a superscript -- is a span of its own the caret is not
+    // moved into or out of; typing beside those is handled elsewhere.
+    function isFormatting(el) {
+        if (/^(B|STRONG|U|I|EM)$/.test(el.nodeName)) { return true; }
+        return el.nodeName === 'SPAN' && /\bq-(power|superpower|power-run)\b/.test(el.className || '');
+    }
+
+    function isLineBreak(n) {
+        return n.nodeType === 1 && /^(DIV|P|BR|LI)$/.test(n.nodeName);
+    }
+
+    // The ancestors that are not formatting, from the node up to the editor:
+    // two positions with the same list differ only in formatting.
+    function structure(node, root) {
+        var out = [];
+        for (var n = node.nodeType === 3 ? node.parentNode : node; n && n !== root; n = n.parentNode) {
+            if (!isFormatting(n)) { out.push(n); }
+        }
+        return out;
+    }
+
+    function sameStructure(a, b, root) {
+        var sa = structure(a, root), sb = structure(b, root);
+        if (sa.length !== sb.length) { return false; }
+        for (var i = 0; i < sa.length; i++) { if (sa[i] !== sb[i]) { return false; } }
+        return true;
+    }
+
+    // The text node holding the character just before a caret at
+    // (container, offset), on the same line; null when the caret is already
+    // inside that text node (nothing to do) or there is no such character.
+    function textBeforeCaret(root, container, offset) {
+        if (container.nodeType === 3 && offset > 0) { return null; }
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+        var n;
+        if (container.nodeType === 3) {
+            walker.currentNode = container;
+            n = walker.previousNode();
+        } else if (offset < container.childNodes.length) {
+            walker.currentNode = container.childNodes[offset];
+            n = walker.previousNode();
+        } else {
+            n = container;
+            while (n.lastChild) { n = n.lastChild; }
+            if (n === container) { walker.currentNode = container; n = walker.previousNode(); }
+        }
+        for (; n && n !== root; n = walker.previousNode()) {
+            if (n.nodeType === 3) {
+                if (n.length) { return n; }
+                continue;
+            }
+            // Back past the start of this line, or over a line break.
+            if (isLineBreak(n)) { return null; }
+        }
+        return null;
+    }
+
+    function caretToCharBefore(root) {
+        var sel = window.getSelection();
+        if (!sel || !sel.rangeCount || !sel.isCollapsed) { return; }
+        var r = sel.getRangeAt(0);
+        if (!root.contains(r.startContainer)) { return; }
+        var before = textBeforeCaret(root, r.startContainer, r.startOffset);
+        if (!before || !sameStructure(before, r.startContainer, root)) { return; }
+        var at = document.createRange();
+        at.setStart(before, before.length);
+        at.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(at);
+    }
+
     // Text content of a display-HTML fragment — used when a decision has to be
     // made about what the reader sees, not about the tags around it.
     function stripTags(html) {
@@ -836,6 +915,17 @@ $(function () {
                 $(this).toggleClass('active', active);
             });
         }
+        // What you type takes the formatting of the character before the
+        // caret, as in Word. A browser instead keeps the side the caret came
+        // from: arrive at the end of "xylophone" from inside it and typing is
+        // bold and underlined, arrive from the "[" after it and it isn't. So
+        // whenever the caret comes to rest at a formatting boundary, it is put
+        // at the end of the text before it -- the same place either way. Run
+        // before the toolbar update, so the buttons show what typing will do.
+        $editor.on('keyup', function (e) {
+            if (NAV_KEYS[e.key]) { caretToCharBefore($editor[0]); }
+        });
+        $editor.on('mouseup focus', function () { caretToCharBefore($editor[0]); });
         $editor.on('keyup mouseup focus', updateToolbarState);
 
         // Common formatting shortcuts: Ctrl/Cmd + B / I / U. Bold is bold-only.

@@ -3210,6 +3210,15 @@ class CommenterNameAndLayoutTests(TestCase):
             self.assertIn('class="comments"', html)
             self.assertIn('ec-head', html)
 
+    def test_placement_rules_panel_on_every_render_of_both_edit_pages(self):
+        # An empty POST fails validation and re-renders the page through the
+        # same branch a successful save does -- which used to drop the panel.
+        bonus = self._bonus()
+        for url in ('/edit_tossup/{0}/'.format(self.tu.id),
+                    '/edit_bonus/{0}/'.format(bonus.id)):
+            self.assertContains(self.client.get(url), 'id="order-constraints"')
+            self.assertContains(self.client.post(url, {}), 'id="order-constraints"')
+
 
 class StyleDismissAllAndLiveCountTests(TestCase):
     """Set-wide style dismissal and the live character-count endpoint."""
@@ -8496,6 +8505,41 @@ class EditorStampTests(TestCase):
         self.assertTrue(t.edited)
         self.assertEqual(t.editor_id, self.owner.id)
         self.assertIsNotNone(t.edited_date)
+
+    def test_placement_rules_panel_survives_a_save(self):
+        # The page re-rendered after Save used to drop the panel's context.
+        self.assertContains(self.client.get('/edit_tossup/{0}/'.format(self.tu.id)),
+                            'id="order-constraints"')
+        resp = self._post_edit(tossup_text='Changed question text here.')
+        self.assertContains(resp, 'Your changes have been saved!')
+        self.assertContains(resp, 'id="order-constraints"')
+
+    def test_bulk_lock_does_not_credit_an_edit(self):
+        # The reported bug: an edited date in the question table, "not
+        # edited" on the question page, no editor in the CSV.
+        bulk_lock_questions(True, [self.tu], [], self.qset, self.owner)
+        t = Tossup.objects.get(id=self.tu.id)
+        self.assertTrue(t.locked)
+        self.assertFalse(t.edited)
+        self.assertIsNone(t.edited_date)
+        self.assertIsNone(t.editor_id)
+        bulk_lock_questions(False, [t], [], self.qset, self.owner)
+        self.assertIsNone(Tossup.objects.get(id=self.tu.id).edited_date)
+
+    def test_marking_unedited_clears_the_stamp(self):
+        bulk_edit_questions(True, [self.tu], [], self.qset, self.owner)
+        t = Tossup.objects.get(id=self.tu.id)
+        self.assertIsNotNone(t.edited_date)
+        bulk_edit_questions(False, [t], [], self.qset, self.owner)
+        t = Tossup.objects.get(id=self.tu.id)
+        self.assertIsNone(t.edited_date)
+        self.assertIsNone(t.editor_id)
+        # The same from the question page's checkbox.
+        self._post_edit(edited='on', proofread='on')
+        self._post_edit()
+        t = Tossup.objects.get(id=self.tu.id)
+        self.assertEqual((t.edited, t.edited_date, t.editor_id), (False, None, None))
+        self.assertEqual((t.proofread, t.proofread_date, t.proofreader_id), (False, None, None))
 
     def test_resave_keeps_editor_history_and_created_date(self):
         self._post_edit(edited='on')
@@ -19637,3 +19681,545 @@ class QuestionAIReviewPanelTests(TestCase):
         body = self._page('/edit_tossup/{0}/'.format(self.tu.id))
         self.assertIn('Alt answer', body)
         self.assertRegex(body, r'<(u|b|strong)[^>]*>\s*Urfaust')
+
+
+class AdvancedSearchTests(TestCase):
+    """Filtering on any field, the reader's own columns, and result links that
+    open in new tabs."""
+
+    def setUp(self):
+        QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
+        QuestionType.objects.get_or_create(question_type=ACF_STYLE_BONUS)
+        self.tq = QuestionType.objects.get(question_type=ACF_STYLE_TOSSUP)
+        self.bq = QuestionType.objects.get(question_type=ACF_STYLE_BONUS)
+        self.ou = User.objects.create_user('adv_owner', password='pw', email='adv@t.com')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.wu = User.objects.create_user('adv_writer', password='pw', email='advw@t.com')
+        self.writer = Writer.objects.get(user=self.wu)
+        self.dist = Distribution.objects.create(name='ADV dist')
+        self.hist = DistributionEntry.objects.create(
+            distribution=self.dist, category='History', subcategory='European')
+        self.lit = DistributionEntry.objects.create(
+            distribution=self.dist, category='Literature', subcategory='British')
+        self.qset = QuestionSet.objects.create(
+            name='ADV Set', date=timezone.now(), host='', address='', owner=self.owner,
+            num_packets=2, distribution=self.dist)
+        self.qset.editor.add(self.owner)
+        self.qset.writer.add(self.writer)
+        self.p1 = Packet.objects.create(packet_name='Round 01', question_set=self.qset,
+                                        created_by=self.owner)
+        now = timezone.now()
+        self.caesar = Tossup.objects.create(
+            author=self.owner, question_set=self.qset, packet=self.p1, question_number=1,
+            tossup_text='This ruler crossed the Rubicon. (*) Name him.',
+            tossup_answer='_Julius Caesar_', category=self.hist, question_type=self.tq,
+            edited=True, editor=self.owner, created_date=now, last_changed_date=now)
+        self.austen = Tossup.objects.create(
+            author=self.writer, question_set=self.qset, question_number=2,
+            tossup_text='This author wrote Emma. (*) Name her.',
+            tossup_answer='_Jane Austen_', category=self.lit, question_type=self.tq,
+            created_date=now, last_changed_date=now)
+        self.bonus = Bonus.objects.create(
+            author=self.writer, question_set=self.qset, category=self.hist,
+            question_type=self.bq, leadin='About Rome.', part1_text='p1', part1_answer='_Nero_',
+            part2_text='p2', part2_answer='_Otho_', part3_text='p3', part3_answer='_Galba_',
+            part2_difficulty='h', created_date=now, last_changed_date=now)
+        self.client.login(username='adv_owner', password='pw')
+
+    def _ids(self, query):
+        resp = self.client.get('/advanced_search/?qset={0}&run=1&{1}'.format(self.qset.id, query))
+        self.assertEqual(resp.status_code, 200)
+        return {(type(q).__name__, q.id) for q in resp.context['result']}
+
+    def test_the_form_alone_runs_nothing(self):
+        resp = self.client.get('/advanced_search/{0}/'.format(self.qset.id))
+        self.assertFalse(resp.context['ran'])
+        self.assertEqual(resp.context['selected_qset'], self.qset)
+
+    def test_no_filters_finds_everything(self):
+        self.assertEqual(self._ids(''), {('Tossup', self.caesar.id), ('Tossup', self.austen.id),
+                                         ('Bonus', self.bonus.id)})
+
+    def test_each_filter_narrows(self):
+        T, B = 'Tossup', 'Bonus'
+        self.assertEqual(self._ids('type=bonus'), {(B, self.bonus.id)})
+        self.assertEqual(self._ids('category=History'), {(T, self.caesar.id), (B, self.bonus.id)})
+        self.assertEqual(self._ids('category=Literature+-+British'), {(T, self.austen.id)})
+        self.assertEqual(self._ids('author={0}'.format(self.writer.id)),
+                         {(T, self.austen.id), (B, self.bonus.id)})
+        self.assertEqual(self._ids('editor={0}'.format(self.owner.id)), {(T, self.caesar.id)})
+        self.assertEqual(self._ids('edited=yes'), {(T, self.caesar.id)})
+        self.assertEqual(self._ids('edited=no&type=tossup'), {(T, self.austen.id)})
+        self.assertEqual(self._ids('packet={0}'.format(self.p1.id)), {(T, self.caesar.id)})
+        self.assertEqual(self._ids('packet=none&type=tossup'), {(T, self.austen.id)})
+        self.assertEqual(self._ids('text=rubicon'), {(T, self.caesar.id)})
+        self.assertEqual(self._ids('answer=austen'), {(T, self.austen.id)})
+        self.assertEqual(self._ids('difficulty=h'), {(B, self.bonus.id)})
+        self.assertEqual(self._ids('comments=yes'), set())
+        self.assertEqual(self._ids('created_from=2000-01-01&type=tossup'),
+                         {(T, self.caesar.id), (T, self.austen.id)})
+        self.assertEqual(self._ids('created_to=2000-01-01'), set())
+
+    def test_a_tag_filter(self):
+        tag = CategoryTag.objects.create(question_set=self.qset, name='Roman', category_path='')
+        self.caesar.category_tags.add(tag)
+        self.assertEqual(self._ids('tag={0}'.format(tag.id)), {('Tossup', self.caesar.id)})
+
+    def test_length_filter(self):
+        n = self.caesar.character_count()
+        self.assertIn(('Tossup', self.caesar.id), self._ids('length_min={0}&length_max={0}'.format(n)))
+        self.assertNotIn(('Tossup', self.caesar.id), self._ids('length_min={0}'.format(n + 1)))
+
+    def _headers(self, body):
+        table = body[body.find('id="adv-results"'):]
+        return re.findall(r'<th[^>]*>(.*?)</th>', table[:table.find('</thead>')])
+
+    def test_chosen_columns_are_shown_and_remembered(self):
+        body = self.client.get('/advanced_search/?qset={0}&run=1&col=answer&col=status&col=type'
+                               .format(self.qset.id)).content.decode()
+        self.assertEqual(self._headers(body), ['Answer', 'Type', 'Status'])
+        self.assertIn('qs-badge', body)
+        # Next time, with no columns in the URL, the same ones come back.
+        body = self.client.get('/advanced_search/?qset={0}&run=1'.format(self.qset.id)).content.decode()
+        self.assertEqual(self._headers(body), ['Answer', 'Type', 'Status'])
+
+    def test_without_a_choice_the_set_s_own_columns(self):
+        self.qset.question_table_columns = 'preview,answer,packet'
+        self.qset.save()
+        body = self.client.get('/advanced_search/?qset={0}&run=1'.format(self.qset.id)).content.decode()
+        self.assertEqual(self._headers(body), ['Preview', 'Answer', 'Packet'])
+
+    def test_results_open_in_new_tabs_when_asked(self):
+        def table(url):
+            body = self.client.get(url).content.decode()
+            body = body[body.find('id="adv-results"'):]
+            return body[:body.find('</table>')]
+        url = '/advanced_search/?qset={0}&run=1&col=answer&newtab_shown=1'.format(self.qset.id)
+        plain = '/advanced_search/?qset={0}&run=1&col=answer'.format(self.qset.id)
+        self.assertNotIn('target="_blank"', table(url))
+        self.assertIn('href="/edit_tossup/{0}/" target="_blank"'.format(self.caesar.id),
+                      table(url + '&newtab=1'))
+        # Remembered, and turned off again the same way.
+        self.assertIn('target="_blank"', table(plain))
+        self.client.get(url)
+        self.assertNotIn('target="_blank"', table(plain))
+
+    def test_only_the_reader_s_own_sets(self):
+        other_u = User.objects.create_user('adv_other', password='pw', email='advo@t.com')
+        other = Writer.objects.get(user=other_u)
+        theirs = QuestionSet.objects.create(
+            name='Theirs', date=timezone.now(), host='', address='', owner=other,
+            num_packets=1, distribution=self.dist)
+        Tossup.objects.create(
+            author=other, question_set=theirs, tossup_text='Secret Rubicon clue. (*) x.',
+            tossup_answer='_secret_', category=self.hist, question_type=self.tq,
+            created_date=timezone.now(), last_changed_date=timezone.now())
+        for q in ('qset={0}&run=1'.format(theirs.id), 'qset={0}&all=1&run=1'.format(self.qset.id)):
+            resp = self.client.get('/advanced_search/?' + q + '&text=rubicon')
+            self.assertEqual({x.question_set_id for x in resp.context['result']}, {self.qset.id})
+
+    def test_all_my_tournaments_is_a_set_option(self):
+        other = QuestionSet.objects.create(
+            name='ADV Two', date=timezone.now(), host='', address='', owner=self.owner,
+            num_packets=1, distribution=self.dist)
+        other.editor.add(self.owner)
+        elsewhere = Tossup.objects.create(
+            author=self.owner, question_set=other, tossup_text='Another Rubicon. (*) x.',
+            tossup_answer='_x_', category=self.hist, question_type=self.tq,
+            created_date=timezone.now(), last_changed_date=timezone.now())
+        resp = self.client.get('/advanced_search/?qset=all&run=1&text=rubicon')
+        self.assertTrue(resp.context['search_all'])
+        self.assertEqual({q.id for q in resp.context['result']}, {self.caesar.id, elsewhere.id})
+        self.assertContains(resp, '<option value="all" selected>All my tournaments</option>')
+        # The plain search page takes the same option.
+        resp = self.client.get('/search/{0}/?q=rubicon&qset=all&category=All&models=qsub.tossup'
+                               .format(self.qset.id))
+        self.assertEqual({q.id for q in resp.context['result']}, {self.caesar.id, elsewhere.id})
+        self.assertContains(resp, '<option value="all" selected>All my tournaments</option>')
+
+    def test_the_search_page_links_here(self):
+        body = self.client.get('/search/{0}/'.format(self.qset.id)).content.decode()
+        self.assertIn('href="/advanced_search/{0}/"'.format(self.qset.id), body)
+
+
+class HeadEditorTests(TestCase):
+    """A head editor is an editor who can also mark a question head-edited --
+    a status beyond the subject editors' "edited", on sets that use it."""
+
+    def setUp(self):
+        QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
+        self.qt = QuestionType.objects.get(question_type=ACF_STYLE_TOSSUP)
+        def person(name):
+            u = User.objects.create_user(name, password='pw', email=name + '@t.com',
+                                         first_name=name.title(), last_name='Person')
+            return Writer.objects.get(user=u)
+        self.owner, self.head, self.editor = person('he_owner'), person('he_head'), person('he_ed')
+        self.dist = Distribution.objects.create(name='HE dist')
+        self.entry = DistributionEntry.objects.create(
+            distribution=self.dist, category='History', subcategory='European')
+        self.qset = QuestionSet.objects.create(
+            name='HE Set', date=timezone.now(), host='', address='', owner=self.owner,
+            num_packets=1, distribution=self.dist)
+        self.qset.editor.add(self.owner, self.head, self.editor)
+        self.tu = Tossup(
+            question_set=self.qset, tossup_text='Some question text here.',
+            tossup_answer='_answer_', category=self.entry, author=self.editor,
+            question_type=self.qt)
+        self.tu.save_question(QUESTION_CREATE, self.editor)
+
+    def _make_head(self):
+        self.client.login(username='he_owner', password='pw')
+        resp = self.client.post('/change_set_role/', {
+            'qset_id': self.qset.id, 'writer_id': self.head.id, 'role': 'head-editor'})
+        self.assertTrue(resp.json()['ok'], resp.json())
+        self.qset.refresh_from_db()
+
+    def _post(self, who, **extra):
+        self.client.login(username=who, password='pw')
+        data = {'tossup_text': self.tu.tossup_text, 'tossup_answer': self.tu.tossup_answer,
+                'category': str(self.entry.id), 'author': str(self.editor.id),
+                'question_type': str(self.qt.id)}
+        data.update(extra)
+        return self.client.post('/edit_tossup/{0}/'.format(self.tu.id), data)
+
+    def test_the_role_makes_an_editor_and_turns_the_status_on(self):
+        self.assertFalse(self.qset.head_edit_status)
+        self._make_head()
+        self.assertTrue(self.qset.head_edit_status)
+        self.assertTrue(self.qset.is_head_editor(self.head))
+        self.assertIn(self.head, self.qset.editor.all())
+        self.assertFalse(self.qset.is_head_editor(self.editor))
+        self.assertTrue(self.qset.is_head_editor(self.owner))
+        page = self.client.get('/edit_question_set/{0}/'.format(self.qset.id)).content.decode()
+        self.assertIn('<option value="head-editor" selected>Head editor</option>', page)
+        # Back to editor: no longer a head editor.
+        self.client.post('/change_set_role/', {
+            'qset_id': self.qset.id, 'writer_id': self.head.id, 'role': 'editor'})
+        self.assertFalse(self.qset.is_head_editor(self.head))
+
+    def test_add_a_head_editor_button(self):
+        """An owner alone on a set has no role menu to change; the Add a Head
+        Editor page is how the first head editor arrives -- someone new, or
+        an editor already there."""
+        self.client.login(username='he_owner', password='pw')
+        page = self.client.get('/edit_question_set/{0}/'.format(self.qset.id)).content.decode()
+        self.assertIn('href="/add_editor/{0}/?head=1"'.format(self.qset.id), page)
+        offered = self.client.get('/add_editor/{0}/?head=1'.format(self.qset.id)).context['available_editors']
+        self.assertIn(self.editor, offered)          # an existing editor can be promoted
+        self.client.post('/add_editor/{0}/?head=1'.format(self.qset.id),
+                         {'editors_to_add': [str(self.editor.id)]})
+        self.qset.refresh_from_db()
+        self.assertTrue(self.qset.head_edit_status)
+        self.assertTrue(self.qset.is_head_editor(self.editor))
+        # The plain page still adds a plain editor.
+        newbie = Writer.objects.get(user=User.objects.create_user(
+            'he_new', password='pw', email='he_new@t.com'))
+        self.client.post('/add_editor/{0}/'.format(self.qset.id), {'editors_to_add': [str(newbie.id)]})
+        self.assertIn(newbie, self.qset.editor.all())
+        self.assertFalse(self.qset.is_head_editor(newbie))
+
+    def test_a_head_editor_marks_it_and_is_credited(self):
+        self._make_head()
+        page = self._post('he_head', head_edit_shown='1', head_edited='on')
+        self.assertContains(page, 'Head edited by:')
+        t = Tossup.objects.get(id=self.tu.id)
+        self.assertTrue(t.head_edited)
+        self.assertEqual(t.head_editor_id, self.head.id)
+        self.assertIsNotNone(t.head_edited_date)
+        # Saving again with the box still ticked keeps the original credit.
+        self.client.login(username='he_owner', password='pw')
+        self._post('he_owner', head_edit_shown='1', head_edited='on')
+        self.assertEqual(Tossup.objects.get(id=self.tu.id).head_editor_id, self.head.id)
+        # Unticked clears it.
+        self._post('he_head', head_edit_shown='1')
+        t = Tossup.objects.get(id=self.tu.id)
+        self.assertEqual((t.head_edited, t.head_editor_id, t.head_edited_date), (False, None, None))
+
+    def test_a_subject_editor_cannot(self):
+        self._make_head()
+        page = self._post('he_ed', head_edit_shown='1', head_edited='on').content.decode()
+        self.assertFalse(Tossup.objects.get(id=self.tu.id).head_edited)
+        # They see the status, but can't change it.
+        self.assertIn('id="id_head_edited" disabled', page)
+        self.assertNotIn('name="head_edit_shown"', page)
+        # And an editor's save never clears what a head editor set.
+        self._post('he_head', head_edit_shown='1', head_edited='on')
+        self._post('he_ed')
+        self.assertTrue(Tossup.objects.get(id=self.tu.id).head_edited)
+
+    def test_no_status_on_a_set_that_does_not_use_it(self):
+        self.client.login(username='he_owner', password='pw')
+        page = self.client.get('/edit_tossup/{0}/'.format(self.tu.id)).content.decode()
+        self.assertNotIn('id_head_edited', page)
+        self._post('he_owner', head_edit_shown='1', head_edited='on')
+        self.assertFalse(Tossup.objects.get(id=self.tu.id).head_edited)
+
+    def test_off_the_set_means_no_right(self):
+        self._make_head()
+        self.qset.editor.remove(self.head)
+        self.assertFalse(self.qset.is_head_editor(self.head))
+
+    def _csv_tossup_row(self):
+        import csv as _csv
+        self.client.login(username='he_owner', password='pw')
+        body = self.client.get('/export_question_set/{0}/csv/'.format(self.qset.id)).content.decode()
+        rows = list(_csv.reader(io.StringIO(body)))
+        return dict(zip(rows[0], rows[1]))
+
+    def test_exports_name_one_editor(self):
+        """The subject editor, as before; the head editor only when the
+        question has no subject edit. Never a second editor column."""
+        self._make_head()
+        # Head-edited only: the head editor is the editor.
+        self._post('he_head', head_edit_shown='1', head_edited='on')
+        row = self._csv_tossup_row()
+        self.assertNotIn('Head Editor', row)
+        self.assertEqual(row['Editor'].strip(), 'He_Head Person')
+        # Subject-edited as well: the subject editor, and only them.
+        self._post('he_ed', edited='on')
+        row = self._csv_tossup_row()
+        self.assertEqual(row['Editor'].strip(), 'He_Ed Person')
+        self.assertNotIn('He_Head', row['Editor'])
+
+    def test_the_attribution_line_and_the_page(self):
+        self._make_head()
+        self._post('he_head', head_edit_shown='1', head_edited='on')
+        t = Tossup.objects.get(id=self.tu.id)
+        self.assertEqual(t.editor_real_name().strip(), 'He_Head Person')   # Word / PDF line
+        # The question page says "Head edited by", not "Edited by", for it.
+        page = self._post('he_head', head_edit_shown='1', head_edited='on').content.decode()
+        self.assertIn('Head edited by:', page)
+        self.assertNotIn('<strong>Edited by:</strong>', page)
+        self._post('he_ed', edited='on')
+        t = Tossup.objects.get(id=self.tu.id)
+        self.assertEqual(t.editor_real_name().strip(), 'He_Ed Person')
+
+    def test_an_editor_saving_settings_keeps_the_status(self):
+        from qems2.qsub.forms import QuestionSetForm
+        self._make_head()
+        self.assertTrue(QuestionSet.objects.get(id=self.qset.id).head_edit_status)
+        form = QuestionSetForm(data={'name': self.qset.name, 'date': '2026-01-01',
+                                     'distribution': self.dist.id, 'num_packets': 1},
+                               instance=self.qset)
+        if form.is_valid():
+            form.save()
+        self.assertTrue(QuestionSet.objects.get(id=self.qset.id).head_edit_status)
+        self.assertIn(self.head, QuestionSet.objects.get(id=self.qset.id).head_editors.all())
+
+    def test_advanced_search_filters_on_it(self):
+        self._make_head()
+        self._post('he_head', head_edit_shown='1', head_edited='on')
+        self.client.login(username='he_owner', password='pw')
+        resp = self.client.get('/advanced_search/?qset={0}&run=1&head_edited=yes'.format(self.qset.id))
+        self.assertEqual([q.id for q in resp.context['result']], [self.tu.id])
+        resp = self.client.get('/advanced_search/?qset={0}&run=1&head_edited=no'.format(self.qset.id))
+        self.assertEqual(list(resp.context['result']), [])
+
+
+class PgQuoteStyleTests(TestCase):
+    """A set chooses whether its guides are ("QUOTED") -- the default -- or
+    (bare); the style check's suggested guides follow."""
+
+    def setUp(self):
+        from qems2.qsub import pron_dict
+        pron_dict.reset_cache()
+        self.ou = User.objects.create_user('pq_owner', password='pw', email='pq@t.com')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.dist = Distribution.objects.create(name='pq dist')
+        self.de = DistributionEntry.objects.create(
+            distribution=self.dist, category='Literature', subcategory='European')
+        self.qset = QuestionSet.objects.create(
+            name='PQ Set', date=timezone.now(), host='h', address='', owner=self.owner,
+            num_packets=1, distribution=self.dist)
+        self.tu = Tossup.objects.create(
+            author=self.owner, question_set=self.qset,
+            tossup_text='The poet Goethe wrote this famous work.', tossup_answer='_Faust_',
+            category=self.de, created_date=datetime.now(), last_changed_date=datetime.now(),
+            question_number=1)
+        self.client.login(username='pq_owner', password='pw')
+
+    def _apply(self):
+        return self.client.post('/apply_style_fix/', {
+            'question_type': 'tossup', 'question_id': self.tu.id,
+            'code': 'pronunciation', 'token': 'Question|Goethe', 'guide': 'minkowski'})
+
+    def test_quoted_by_default(self):
+        self.assertTrue(self.qset.pg_quotes)
+        self._apply()
+        self.tu.refresh_from_db()
+        self.assertIn('("GUR-tuh")', self.tu.tossup_text)
+
+    def test_unquoted_when_the_set_says_so(self):
+        self.qset.pg_quotes = False
+        self.qset.save()
+        self._apply()
+        self.tu.refresh_from_db()
+        self.assertIn('(GUR-tuh)', self.tu.tossup_text)
+        self.assertNotIn('"', self.tu.tossup_text)
+        # The guide now there is recognised: nothing more is suggested.
+        from qems2.qsub.style_checker import check_tossup
+        codes = [i['code'] for i in check_tossup(self.tu)]
+        self.assertNotIn('pronunciation', codes)
+
+    def test_the_fix_carries_the_style(self):
+        from qems2.qsub.style_checker import check_tossup
+        self.qset.pg_quotes = False
+        self.qset.save()
+        fixes = [i['fix'] for i in check_tossup(Tossup.objects.get(id=self.tu.id))
+                 if i['code'] == 'pronunciation']
+        self.assertTrue(fixes)
+        self.assertIs(fixes[0]['quotes'], False)
+
+    def test_unquoted_turns_off_quoted_only_guides(self):
+        from qems2.qsub.forms import QuestionSetForm
+        form = QuestionSetForm(data={'guides_require_quotes': 'on'}, instance=self.qset)
+        form.is_valid()
+        self.assertFalse(form.cleaned_data.get('guides_require_quotes'))
+
+    def test_the_settings_pages_offer_it(self):
+        page = self.client.get('/edit_question_set/{0}/'.format(self.qset.id)).content.decode()
+        self.assertIn('name="pg_quotes"', page)
+        page = self.client.get('/create_question_set/').content.decode()
+        self.assertIn('name="pg_quotes"', page)
+
+
+class PowerMarkPropertyTests(TestCase):
+    """Whether a tossup carries (*) / (+) is stored on it, worked out from the
+    text whatever the set allows, so lists and searches can filter on it."""
+
+    def setUp(self):
+        QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
+        self.qt = QuestionType.objects.get(question_type=ACF_STYLE_TOSSUP)
+        self.ou = User.objects.create_user('pm_owner', password='pw', email='pm@t.com')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.dist = Distribution.objects.create(name='pm dist')
+        self.de = DistributionEntry.objects.create(
+            distribution=self.dist, category='History', subcategory='European')
+        # Superpowers off: a (+) here is a mistake, and still has to be found.
+        self.qset = QuestionSet.objects.create(
+            name='PM Set', date=timezone.now(), host='', address='', owner=self.owner,
+            num_packets=1, distribution=self.dist, enable_superpower=False)
+        self.qset.editor.add(self.owner)
+        self.client.login(username='pm_owner', password='pw')
+
+    def _tu(self, text):
+        return Tossup.objects.create(
+            author=self.owner, question_set=self.qset, question_type=self.qt, category=self.de,
+            tossup_text=text, tossup_answer='_x_', created_date=timezone.now(),
+            last_changed_date=timezone.now())
+
+    def test_computed_on_save(self):
+        from qems2.qsub.utils import power_marks
+        self.assertEqual(power_marks('a (+) b (*) c'), (True, True))
+        self.assertEqual(power_marks('escaped \\(*) only'), (False, False))
+        both, power, none = self._tu('A (+) b (*) c.'), self._tu('A b (*) c.'), self._tu('Plain.')
+        self.assertEqual((both.has_power, both.has_superpower), (True, True))
+        self.assertEqual((power.has_power, power.has_superpower), (True, False))
+        self.assertEqual((none.has_power, none.has_superpower), (False, False))
+        none.tossup_text = 'Now (*) it has one.'
+        none.save(update_fields=['tossup_text'])
+        self.assertTrue(Tossup.objects.get(id=none.id).has_power)
+
+    def test_advanced_search_filters_on_it(self):
+        both, power, none = self._tu('A (+) b (*) c.'), self._tu('A b (*) c.'), self._tu('Plain.')
+        def ids(v):
+            resp = self.client.get('/advanced_search/?qset={0}&run=1&power={1}'.format(self.qset.id, v))
+            return {q.id for q in resp.context['result']}
+        self.assertEqual(ids('superpower'), {both.id})
+        self.assertEqual(ids('power'), {both.id, power.id})
+        self.assertEqual(ids('any'), {both.id, power.id})
+        self.assertEqual(ids('none'), {none.id})
+
+    def test_a_power_column_and_bulk_filter(self):
+        both = self._tu('A (+) b (*) c.')
+        self.qset.question_table_columns = 'answer,power'
+        self.qset.save()
+        body = self.client.get('/advanced_search/?qset={0}&run=1'.format(self.qset.id)).content.decode()
+        self.assertIn('<span class="qs-badge">(+)</span>', body)
+        body = self.client.get('/bulk_change_set/{0}/'.format(self.qset.id)).content.decode()
+        self.assertIn('data-power="ps"', body)
+        self.assertIn('value="superpower"', body)
+
+
+class FormatEdgeTidyTests(TestCase):
+    """Underline, bold and italic never cover the space or separating
+    punctuation at their edges: invisible on screen, but a stray _ or __ in
+    every CSV export a writer formats by hand."""
+
+    CASES = [
+        ('_Achebe _', '_Achebe_ '),
+        ('_ Achebe_', ' _Achebe_'),
+        ('_Chinua Achebe,_ prompt', '_Chinua Achebe_, prompt'),
+        ('Tell me _Chinua Achebe _ please', 'Tell me _Chinua Achebe_ please'),
+        ('__Achebe.__', '__Achebe__.'),
+        ('\\BAchebe; \\B', '\\BAchebe\\B; '),
+        ('_~Things Fall Apart ~_', '_~Things Fall Apart~_ '),
+        ('a _ _ b', 'a b'),
+        # Punctuation that belongs to the answer stays inside.
+        ('_D.C._', '_D.C._'),
+        ('_Martin Luther King Jr._', '_Martin Luther King Jr._'),
+        ('_Waiting..._', '_Waiting..._'),
+        ("~Who's Afraid of Virginia Woolf?~", "~Who's Afraid of Virginia Woolf?~"),
+        # A quotation mark leaves only when its partner isn't inside too.
+        ('_“Ode to Joy”_', '“_Ode to Joy_”'),
+        ('_Ode to “Joy”_', '_Ode to “Joy”_'),
+        ('“_Things Fall Apart”_', '“_Things Fall Apart_”'),
+        # Literal underscores are not markers.
+        ('~TK_119~ and _x _', '~TK_119~ and _x_ '),
+        ('esc \\_x _y _', 'esc \\_x _y_ '),
+        ('_Achebe_ (*) plain', '_Achebe_ (*) plain'),
+        # Nested bold is one span, not two empty ones to drop.
+        ('\\B\\BThis party (*)\\B\\B rest', '\\BThis party (*)\\B rest'),
+        ('\\Bfoo\\B\\Bbar\\B', '\\Bfoo\\B\\Bbar\\B'),
+    ]
+
+    def test_cases_and_idempotence(self):
+        from qems2.qsub.utils import tidy_format_edges
+        for src, want in self.CASES:
+            got = tidy_format_edges(src)
+            self.assertEqual(got, want, src)
+            self.assertEqual(tidy_format_edges(got), got, src)
+
+    def _setup_set(self):
+        QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
+        QuestionType.objects.get_or_create(question_type=ACF_STYLE_BONUS)
+        self.ou = User.objects.create_user('fe_owner', password='pw', email='fe@test.com')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.dist = Distribution.objects.create(name='fe dist')
+        self.qset = QuestionSet.objects.create(
+            name='FE Set', date=timezone.now(), host='', address='', owner=self.owner,
+            num_packets=1, distribution=self.dist)
+        self.owner.question_set_editor.add(self.qset)
+        self.client.login(username='fe_owner', password='pw')
+
+    def _tossup(self, answer):
+        return Tossup.objects.create(
+            author=self.owner, question_set=self.qset,
+            question_type=QuestionType.objects.get(question_type=ACF_STYLE_TOSSUP),
+            tossup_text='A stem with ~a title ~ in it. (*) end.', tossup_answer=answer,
+            created_date=datetime.now(), last_changed_date=datetime.now(), question_number=1)
+
+    def test_saving_a_question_tidies_it(self):
+        self._setup_set()
+        tu = Tossup.objects.get(id=self._tossup('_Chinua Achebe, _ [prompt on _Achebe_]').id)
+        self.assertEqual(tu.tossup_answer, '_Chinua Achebe_, [prompt on _Achebe_]')
+        self.assertEqual(tu.tossup_text, 'A stem with ~a title~ in it. (*) end.')
+        bn = Bonus.objects.create(
+            author=self.owner, question_set=self.qset,
+            question_type=QuestionType.objects.get(question_type=ACF_STYLE_BONUS),
+            leadin='Lead.', part1_text='P1', part1_answer='_Alpha _',
+            part2_text='P2', part2_answer='__ Beta__', part3_text='P3', part3_answer='_Gamma;_',
+            created_date=timezone.now(), last_changed_date=timezone.now(), question_number=1)
+        bn = Bonus.objects.get(id=bn.id)
+        self.assertEqual((bn.part1_answer, bn.part2_answer, bn.part3_answer),
+                         ('_Alpha_ ', ' __Beta__', '_Gamma_;'))
+
+    def test_csv_export_tidies_questions_saved_before(self):
+        self._setup_set()
+        tu = self._tossup('_Achebe_')
+        # Written straight to the table, as questions saved before this were.
+        Tossup.objects.filter(id=tu.id).update(tossup_answer='_Chinua Achebe, _')
+        resp = self.client.get('/export_question_set/{0}/csv/'.format(self.qset.id))
+        body = resp.content.decode('utf-8')
+        self.assertIn('_Chinua Achebe_,', body)
+        self.assertNotIn('Achebe, _', body)

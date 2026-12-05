@@ -22,9 +22,9 @@ markup, so anything here that is a writer's own words escapes explicitly.
     {% if col.key == 'author' %}
     <td>{{ q.author_name|escape }}</td>
     {% elif col.key == 'preview' %}
-    <td class="qtable-preview"><a href="/edit_{{ qtype }}/{{ q.id }}/">{% if full_preview %}{% if qtype == 'tossup' %}{{ q|tossup_html }}{% else %}{{ q|bonus_html }}{% endif %}{% else %}{% if qtype == 'tossup' %}{{ q.tossup_text|safe|preview|question_html }}{% else %}{{ q|bonus_leadin }}{% endif %}{% endif %}</a></td>
+    <td class="qtable-preview"><a href="/edit_{{ qtype }}/{{ q.id }}/"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{% if full_preview %}{% if qtype == 'tossup' %}{{ q|tossup_html }}{% else %}{{ q|bonus_html }}{% endif %}{% else %}{% if qtype == 'tossup' %}{{ q.tossup_text|safe|preview|question_html }}{% else %}{{ q|bonus_leadin }}{% endif %}{% endif %}</a></td>
     {% elif col.key == 'answer' %}
-    <td><a href="/edit_{{ qtype }}/{{ q.id }}/">{% if qtype == 'tossup' %}{{ q|tossup_answer }}{% else %}{{ q|bonus_answers }}{% endif %}</a></td>
+    <td class="qtable-answer"><a href="/edit_{{ qtype }}/{{ q.id }}/"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{% if qtype == 'tossup' %}{{ q|tossup_answer }}{% else %}{{ q|bonus_answers }}{% endif %}</a></td>
     {% elif col.key == 'category' %}
     <td>{{ q.category|escape }}</td>
     {% elif col.key == 'tags' %}
@@ -38,12 +38,31 @@ markup, so anything here that is a writer's own words escapes explicitly.
     {% elif col.key == 'modified' %}
     <td class="qtable-date">{{ q.last_changed_date|to_short_datetime }}</td>
     {% elif col.key == 'edited' %}
-    <td>{% if q.edited_date %}{{ q.edited_date|to_short_datetime }}{% endif %}</td>
+    {% comment %}The flag decides, as on the question page and in the CSV: rows saved before the stamp followed the flag can carry a date for an edit that isn't one.{% endcomment %}
+    <td>{% if q.edited and q.edited_date %}{{ q.edited_date|to_short_datetime }}{% endif %}</td>
     {% elif col.key == 'proofread' %}
-    <td>{% if q.proofread_date %}{{ q.proofread_date|to_short_datetime }}{% endif %}</td>
+    <td>{% if q.proofread and q.proofread_date %}{{ q.proofread_date|to_short_datetime }}{% endif %}</td>
+    {% elif col.key == 'power' %}
+    {% comment %}The marks in the text, whatever the set allows -- a mark where there shouldn't be one is the point of the column.{% endcomment %}
+    <td class="qtable-power">{% if qtype == 'tossup' %}{% if q.has_superpower %}<span class="qs-badge">(+)</span>{% endif %}{% if q.has_power %}<span class="qs-badge">(*)</span>{% endif %}{% endif %}</td>
+    {% elif col.key == 'head_edited' %}
+    <td>{% if q.head_edited and q.head_edited_date %}{{ q.head_edited_date|to_short_datetime }}{% endif %}</td>
     {% elif col.key == 'comments' %}
     <td>{% include "_comment_cell.html" with comments=q.cached_comments kind=qtype question=q %}</td>
     {% elif col.key == 'last_comment' %}
     <td>{% if qtype == 'tossup' %}{{ q|tossup_last_comment_date|to_short_datetime }}{% else %}{{ q|bonus_last_comment_date|to_short_datetime }}{% endif %}</td>
+    {% comment %}The rest are offered only by advanced search.{% endcomment %}
+    {% elif col.key == 'type' %}
+    <td>{% if qtype == 'tossup' %}Tossup{% else %}Bonus{% endif %}</td>
+    {% elif col.key == 'number' %}
+    <td class="qtable-length">{% if q.question_number %}{{ q.question_number }}{% endif %}</td>
+    {% elif col.key == 'editor' %}
+    <td>{% if q.edited and q.editor %}{{ q.editor|escape }}{% endif %}</td>
+    {% elif col.key == 'proofreader' %}
+    <td>{% if q.proofread and q.proofreader %}{{ q.proofreader|escape }}{% endif %}</td>
+    {% elif col.key == 'status' %}
+    <td class="qtable-status">{% if q.locked %}<span class="qs-badge">Locked</span>{% endif %}{% if q.edited %}<span class="qs-badge">Edited</span>{% endif %}{% if q.head_edited %}<span class="qs-badge">Head edited</span>{% endif %}{% if q.proofread %}<span class="qs-badge">Proofread</span>{% endif %}{% if q.read_carefully %}<span class="qs-badge">Read carefully</span>{% endif %}</td>
+    {% elif col.key == 'tournament' %}
+    <td>{{ q.question_set.name|escape }}</td>
     {% endif %}
 {% endfor %}

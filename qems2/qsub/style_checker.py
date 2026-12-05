@@ -335,11 +335,13 @@ def _prose_issues(label, raw, field):
     return issues
 
 
-def _pronunciation_issues(label, raw, field, require_quotes=False):
+def _pronunciation_issues(label, raw, field, require_quotes=False, use_quotes=True):
     """Suggest a verified-OL pronunciation guide for any dictionary term in the
     text that doesn't already have one (INFO, auto-applicable). Each suggestion
     shows the term in surrounding context so the editor can confirm the match
-    is the intended sense (e.g. the proper noun, not a common-word homograph)."""
+    is the intended sense (e.g. the proper noun, not a common-word homograph).
+    `use_quotes` is the set's guide style; the fix carries it so the guide
+    that's inserted is written the way the set writes them."""
     plain = _plain(raw)
     issues = []
     for term, pron, start, end in suggest_guide_matches(plain, require_quotes):
@@ -352,7 +354,7 @@ def _pronunciation_issues(label, raw, field, require_quotes=False):
             _escape(prefix + before), _escape(match), _escape(after + suffix))
         issues.append(_issue(
             INFO, message, 'pronunciation', '{0}|{1}'.format(label, term),
-            {'field': field, 'op': 'guide', 'term': term, 'pron': pron},
+            {'field': field, 'op': 'guide', 'term': term, 'pron': pron, 'quotes': use_quotes},
             message_html=message_html))
     return issues
 
@@ -824,6 +826,16 @@ def _late_identifier_issues(label, raw):
         'late_identifier', '{0}|{1}'.format(label, ident))]
 
 
+def _uses_quoted_guides(question):
+    """Whether guides this check suggests are written ("LIKE-this") or
+    (LIKE-this), per the set's pg_quotes. Quoted when it can't tell."""
+    getter = getattr(question, 'guides_use_quotes', None)
+    try:
+        return bool(getter()) if callable(getter) else (True if getter is None else bool(getter))
+    except Exception:
+        return True
+
+
 def _requires_quoted_guides(question):
     """Whether this question's set only reads a quoted parenthetical as a
     pronunciation guide. Tolerates a bare stand-in object (the style-check
@@ -1056,7 +1068,8 @@ def check_tossup(tu, guide=DEFAULT_GUIDE, disabled=None):
         issues += _prompt_direction_issues('Answer', tu.tossup_answer)
 
     if 'pronunciation' in enabled:
-        issues += _pronunciation_issues('Question', text, 'tossup_text', quoted)
+        issues += _pronunciation_issues('Question', text, 'tossup_text', quoted,
+                                        _uses_quoted_guides(tu))
 
     if 'pg_missing' in enabled:
         issues += _pg_missing_issues('Question', text, 'tossup_text',
@@ -1130,7 +1143,8 @@ def check_bonus(b, guide=DEFAULT_GUIDE, disabled=None):
     if 'pronunciation' in enabled:
         for label, raw, field in parts:
             if raw.strip():
-                issues += _pronunciation_issues(label, raw, field, quoted)
+                issues += _pronunciation_issues(label, raw, field, quoted,
+                                                _uses_quoted_guides(b))
 
     if 'pg_missing' in enabled:
         for label, raw, field in parts:
@@ -1229,8 +1243,9 @@ def _absorb_possessive(text, pos):
     return m.end() if m else pos
 
 
-def _insert_guide(text, term, pron):
-    """Insert ``("RESPELLING")`` after the first occurrence of `term` that isn't
+def _insert_guide(text, term, pron, quotes=True):
+    """Insert ``("RESPELLING")`` -- or ``(RESPELLING)`` for a set that writes
+    its guides without quotes -- after the first occurrence of `term` that isn't
     already followed by a guide, wrapping the term in ``\\P...\\P`` so the guide
     is tied to exactly the word(s) it covers. Matching ignores QEMS inline
     markup so an underlined/italicized term still matches, and the guide is
@@ -1247,7 +1262,7 @@ def _insert_guide(text, term, pron):
         start = idx_map[m.start()]
         pos = idx_map[m.end()]  # raw index after the term (past any closing markup)
         end = _absorb_possessive(text, pos)
-        guide = ' ("{0}")'.format(
+        guide = (' ("{0}")' if quotes else ' ({0})').format(
             possessive_respelling(pron) if _possessive_sounds(text[pos:end]) else pron)
         if guide_opener_at(text, end):
             continue
@@ -1269,7 +1284,12 @@ def apply_fix(question, fix):
     if op == 'regex':
         new = re.sub(fix['pattern'], fix['repl'], text)
     elif op == 'guide':
-        new = _insert_guide(text, fix['term'], fix['pron'])
+        # A fix stored before the setting existed has no 'quotes'; the
+        # question's own set decides then.
+        quotes = fix.get('quotes')
+        if quotes is None:
+            quotes = _uses_quoted_guides(question)
+        new = _insert_guide(text, fix['term'], fix['pron'], bool(quotes))
     elif op == 'pg_span':
         new = mark_pg_target(text, fix['idx'])
     elif op == 'pg_possessive':

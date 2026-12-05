@@ -230,6 +230,8 @@ urlpatterns = [
     # search
     re_path(r'^search/$', search),
     re_path(r'^search/(?P<passed_qset_id>[0-9]+)/$', search),
+    re_path(r'^advanced_search/$', advanced_search),
+    re_path(r'^advanced_search/(?P<passed_qset_id>[0-9]+)/$', advanced_search),
 
     # quick search (fast type-ahead over answer lines)
     re_path(r'^quick_search/$', quick_search),

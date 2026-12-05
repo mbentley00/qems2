@@ -674,7 +674,7 @@ def _notify_added_to_set(writer, qset, role, by_writer):
     from .signals import _send_mail_async
     from django.conf import settings as dj_settings
     role_label = {'editor': 'an editor', 'writer': 'a writer', 'co-owner': 'a co-owner',
-                  'proofreader': 'a proofreader'}.get(role, role)
+                  'proofreader': 'a proofreader', 'head-editor': 'a head editor'}.get(role, role)
     subject = 'QEMS3: you were added to "{0}"'.format(qset.name)
     body = ('{0} added you as {1} on the QEMS3 question set "{2}".\n\n'
             '{3}/edit_question_set/{4}/').format(
@@ -1303,7 +1303,7 @@ def _sync_set_categories(qset):
 # A test keeps this in step with the template.
 CREATE_PAGE_CHECKBOXES = {
     'public', 'char_count_ignores_pronunciation_guides', 'guides_require_quotes',
-    'tossups_only', 'enable_superpower', 'structured_answers',
+    'pg_quotes', 'tossups_only', 'enable_superpower', 'structured_answers',
 }
 
 
@@ -1712,6 +1712,7 @@ def edit_question_set(request, qset_id):
                                'editors': [ed for ed in qset_editors if ed != qset.owner],
                                'writers': [wr for wr in qset_writers if wr != qset.owner],
                                'proofreaders': list(qset.proofreader.all()),
+                               'head_editors': list(qset.head_editors.all()),
                                'writer_stats': writer_stats,
                                'set_status': set_status,
                                'set_pct_complete': '{0:0.2f}%'.format(set_pct_complete),
@@ -2341,14 +2342,20 @@ def add_editor(request, qset_id):
     user = request.user.writer
     qset = QuestionSet.objects.get(id=qset_id)
     message = ''
+    # ?head=1: the same page adds head editors -- editors who can also mark a
+    # question head-edited. An editor already on the set can be picked too;
+    # making them a head editor is a promotion, not a new membership.
+    head = request.GET.get('head') == '1'
+
+    def offered():
+        taken = set(qset.head_editors.values_list('id', flat=True)) if head else \
+            set(qset.editor.values_list('id', flat=True))
+        return [w for w in pickable_writers().order_by('user__last_name', 'user__first_name', 'user__username')
+                if w.id not in taken and not qset.is_owner(w)]
 
     if request.method == 'GET':
         if qset.is_owner(user):
-            current_editors = qset.editor.all()
-
-            available_editors = [writer for writer in pickable_writers().order_by('user__last_name', 'user__first_name', 'user__username')
-                                 if writer not in current_editors and
-                                    not qset.is_owner(writer)]
+            available_editors = offered()
         else:
             available_editors = []
             return render(request, 'failure.html',
@@ -2357,6 +2364,7 @@ def add_editor(request, qset_id):
 
         return render(request, 'add_editor.html',
                                  {'qset': qset,
+                                  'head': head,
                                   'available_editors': available_editors,
                                   'message': message,
                                   'user': user})
@@ -2371,7 +2379,10 @@ def add_editor(request, qset_id):
                     editor = Writer.objects.get(id=editor_id)
                     qset.editor.add(editor)
                     qset.proofreader.remove(editor)
-                    _notify_added_to_set(editor, qset, 'editor', user)
+                    if head:
+                        qset.head_editors.add(editor)
+                        qset.head_edit_status = True
+                    _notify_added_to_set(editor, qset, 'head-editor' if head else 'editor', user)
                     # A direct add takes ownership of the membership (so it
                     # survives role-group changes).
                     GroupRoleGrant.objects.filter(
@@ -2387,10 +2398,7 @@ def add_editor(request, qset_id):
 
                 qset.save()
                 cache.clear()
-                set_editors = qset.editor.all()
-                available_editors = [writer for writer in pickable_writers().order_by('user__last_name', 'user__first_name', 'user__username')
-                                     if writer not in set_editors and
-                                        not qset.is_owner(writer)]
+                available_editors = offered()
             else:
                 message = 'Invalid data entered!'
                 available_editors = []
@@ -2402,6 +2410,7 @@ def add_editor(request, qset_id):
 
         return render(request, 'add_editor.html',
                                  {'qset': qset,
+                                  'head': head,
                                   'available_editors': available_editors,
                                   'message': message,
                                   'user': user})
@@ -2480,8 +2489,8 @@ def delete_co_owner(request):
 
 #: The roles a set member can be moved between, in the order the Writers and
 #: Editors tab offers them.
-SET_ROLE_LABELS = {'co-owner': 'Co-owner', 'editor': 'Editor', 'writer': 'Writer',
-                   'proofreader': 'Proofreader'}
+SET_ROLE_LABELS = {'co-owner': 'Co-owner', 'head-editor': 'Head editor', 'editor': 'Editor',
+                   'writer': 'Writer', 'proofreader': 'Proofreader'}
 
 
 def set_role_of(qset, member):
@@ -2492,7 +2501,8 @@ def set_role_of(qset, member):
     if qset.co_owners.filter(id=member.id).exists():
         return 'co-owner'
     if qset.editor.filter(id=member.id).exists():
-        return 'editor'
+        return ('head-editor' if qset.head_editors.filter(id=member.id).exists()
+                else 'editor')
     if qset.writer.filter(id=member.id).exists():
         return 'writer'
     if qset.proofreader.filter(id=member.id).exists():
@@ -2538,7 +2548,13 @@ def change_set_role(request):
         qset.co_owners.remove(member)
     if role != 'proofreader':
         qset.proofreader.remove(member)
-    if role in ('co-owner', 'editor'):
+    # A head editor is an editor who can also mark questions head-edited.
+    if role == 'head-editor':
+        qset.head_editors.add(member)
+        qset.head_edit_status = True
+    else:
+        qset.head_editors.remove(member)
+    if role in ('co-owner', 'editor', 'head-editor'):
         if role == 'co-owner':
             qset.co_owners.add(member)
         qset.editor.add(member)
@@ -3896,11 +3912,9 @@ def edit_tossup(request, tossup_id):
              'discord_threads': tossup.discord_threads.order_by('created_date'),
              'new_checks': new_checks,
              'dup_matches': dup_matches,
-             'constraint_qtype': 'tossup',
-             'constraint_qid': tossup.id if tossup else None,
-             'constraint_rows': (_constraint_rows(qset, 'tossup', tossup.id)
-                                 if tossup else []),
              'user': user,
+             **_constraint_ctx(qset, 'tossup', tossup),
+             **_head_edit_ctx(qset, user),
              **_structured_tossup_ctx(qset, tossup),
              **_suggestion_render_ctx(user, tossup, 'tossup', qset)})
 
@@ -3954,6 +3968,7 @@ def edit_tossup(request, tossup_id):
                 tossup.read_carefully = form.cleaned_data['read_carefully']
                 tossup.question_type = form.cleaned_data['question_type']
                 tossup.author = form.cleaned_data['author']
+                _apply_head_edit(request, qset, tossup, user)
                 print("trying to save tossup")
 
                 try:
@@ -4021,6 +4036,8 @@ def edit_tossup(request, tossup_id):
              'playtest': _question_buzz_data(tossup, 'tossup'),
              'discord_threads': tossup.discord_threads.order_by('created_date'),
              'user': user,
+             **_constraint_ctx(qset, 'tossup', tossup),
+             **_head_edit_ctx(qset, user),
              **_structured_tossup_ctx(qset, tossup),
              **_suggestion_render_ctx(user, tossup, 'tossup', qset)})
 
@@ -4082,10 +4099,8 @@ def edit_bonus(request, bonus_id):
              'packet_nav': _packet_neighbors(bonus, 'bonus'),
              'new_checks': new_checks,
              'dup_matches': dup_matches,
-             'constraint_qtype': 'bonus',
-             'constraint_qid': bonus.id if bonus else None,
-             'constraint_rows': (_constraint_rows(qset, 'bonus', bonus.id)
-                                 if bonus else []),
+             **_constraint_ctx(qset, 'bonus', bonus),
+             **_head_edit_ctx(qset, user),
              'char_count': char_count,
              'question_type': question_type,
              'form': form,
@@ -4161,6 +4176,7 @@ def edit_bonus(request, bonus_id):
                 bonus.read_carefully = form.cleaned_data['read_carefully']
                 bonus.question_type = form.cleaned_data['question_type']
                 bonus.author = form.cleaned_data['author']
+                _apply_head_edit(request, qset, bonus, user)
 
                 try:
                     bonus.is_valid()
@@ -4228,6 +4244,8 @@ def edit_bonus(request, bonus_id):
              'playtest': _question_buzz_data(bonus, 'bonus'),
              'discord_threads': bonus.discord_threads.order_by('created_date'),
              'user': user,
+             **_constraint_ctx(qset, 'bonus', bonus),
+             **_head_edit_ctx(qset, user),
              **_structured_bonus_ctx(qset, bonus),
              **_suggestion_render_ctx(user, bonus, 'bonus', qset)})
 
@@ -6176,8 +6194,17 @@ def search(request, passed_qset_id=None):
         else:
             query = request.GET.get('q')
             search_models = request.GET.getlist('models')
-            qset_id = int(request.GET.get('qset'))
-            qset = QuestionSet.objects.get(id=qset_id)
+            # "All my tournaments" is the Tournament select's last option;
+            # models=qsub.search_all is the older spelling, still honoured.
+            # The page is still laid out for one set: the one it was opened
+            # from, else the first the reader is on.
+            if request.GET.get('qset') == 'all':
+                search_models.append('qsub.search_all')
+                qset = passed_q_set or question_sets.order_by('name').first()
+                if qset is None:
+                    return HttpResponseRedirect('/search/')
+            else:
+                qset = QuestionSet.objects.get(id=int(request.GET.get('qset')))
             search_category = request.GET.get('category')
             answers_only = request.GET.get('answers_only') == '1'
             tossups_selected = "unchecked"
@@ -6239,6 +6266,8 @@ def search(request, passed_qset_id=None):
                                        'all_categories': all_categories,
                                        'q_sets': question_sets,
                                        'result': result,
+                                       'tossup_count': sum(1 for q in result if isinstance(q, Tossup)),
+                                       'bonus_count': sum(1 for q in result if isinstance(q, Bonus)),
                                        'search_term': query,
                                        'search_category': search_category,
                                        'answers_only': answers_only,
@@ -6261,6 +6290,85 @@ def search(request, passed_qset_id=None):
                                        'passed_q_set': passed_q_set,
                                        'message': message,
                                        'message_class': message_class})
+
+#: Rows an advanced search prints. A no-filter search of a 3,000-question set
+#: is a legitimate thing to run, but not to render.
+ADVANCED_SEARCH_ROW_LIMIT = 500
+
+
+@login_required()
+def advanced_search(request, passed_qset_id=None):
+    """Filter a set's questions on any field, with the columns you choose.
+    See advanced_search.py."""
+    from . import advanced_search as adv
+    user = request.user.writer
+    question_sets = QuestionSet.objects.filter(
+        Q(writer=user) | Q(editor=user) | Q(owner=user) | Q(co_owners=user)
+        | Q(proofreader=user)).distinct().order_by('name')
+    allowed = {qs.id: qs for qs in question_sets}
+    params = request.GET
+
+    # "All my tournaments" is the Set select's last option (qset=all); all=1
+    # is the older spelling. The set the page is otherwise about still decides
+    # the default columns.
+    search_all = params.get('qset') == 'all' or params.get('all') == '1'
+    qset = None
+    for candidate in (params.get('qset'), passed_qset_id, request.session.get('nav_active_set')):
+        try:
+            qset = allowed.get(int(candidate))
+        except (TypeError, ValueError):
+            qset = None
+        if qset is not None:
+            break
+    if qset is None and allowed:
+        qset = next(iter(allowed.values()))
+
+    # The columns and the new-tab choice are the reader's, kept between
+    # searches in a cookie; a URL that names them wins.
+    cookie_cols = request.COOKIES.get('qx_adv_cols', '')
+    col_keys = params.getlist('col') or [c for c in cookie_cols.split(',') if c]
+    columns = adv.chosen_columns(col_keys, qset)
+    if 'newtab_shown' in params:
+        new_tab = params.get('newtab') == '1'
+    else:
+        new_tab = request.COOKIES.get('qx_adv_newtab') == '1'
+
+    results, total, ran = [], 0, False
+    if qset is not None and adv.has_filters(params):
+        ran = True
+        set_ids = list(allowed) if search_all else [qset.id]
+        results = adv.run(params, set_ids)
+        total = len(results)
+        results = results[:ADVANCED_SEARCH_ROW_LIMIT]
+
+    shown = {c['key'] for c in columns}
+    response = render(request, 'search/advanced_search.html', {
+        'user': user,
+        'q_sets': question_sets,
+        'selected_qset': qset,
+        'search_all': search_all,
+        'params': params,
+        'choices_by_set': adv.set_choices(question_sets),
+        'flag_filters': adv.FLAG_FILTERS,
+        'column_choices': [{'key': k, 'label': label, 'shown': k in shown}
+                           for k, label in adv.all_columns()],
+        'table_columns': columns,
+        'new_tab': new_tab,
+        'ran': ran,
+        'result': results,
+        'total': total,
+        'truncated': total > len(results),
+        'tossup_count': sum(1 for q in results if isinstance(q, Tossup)),
+        'bonus_count': sum(1 for q in results if isinstance(q, Bonus)),
+    })
+    if params.getlist('col'):
+        response.set_cookie('qx_adv_cols', ','.join(c['key'] for c in columns),
+                            max_age=365 * 24 * 3600, samesite='Lax')
+    if 'newtab_shown' in params:
+        response.set_cookie('qx_adv_newtab', '1' if new_tab else '0',
+                            max_age=365 * 24 * 3600, samesite='Lax')
+    return response
+
 
 def _quick_search_scope(user, qset_param):
     """(scope_ids, selected_value) for quick search. `scope_ids` is the set of
@@ -6894,6 +7002,9 @@ def add_qems_formatted_runs(paragraph, text, bold=False, is_answer=False, smart_
     # the quotes are visible to the test.
     if quoted_guides:
         text = escape_unquoted_parens(text)
+    # Spaces and commas never print formatted, even in a question saved before
+    # that was enforced on save.
+    text = tidy_format_edges(text)
     # An underscore with no partner prints as itself (see the helper).
     text = escape_unpaired_underscores(text)
 
@@ -7209,6 +7320,11 @@ def export_question_set(request, qset_id, output_format):
             return ""
         return remove_new_lines(str(val))
 
+    def q_text(val):
+        """A question field: also no stray markers around spaces and commas,
+        which a writer formatting this file in Word can't see but trips on."""
+        return tidy_format_edges(safe_text(val))
+
     def safe_name(writer_obj):
         """Safely get a writer's real name, handling None."""
         if writer_obj is None:
@@ -7293,14 +7409,14 @@ def export_question_set(request, qset_id, output_format):
                     comment_string = build_comment_string(tossup_content_type_id, tossup.id)
 
                     editor_name = join_names([safe_name(w) for w in
-                        ([tossup.editor] if tossup.edited and tossup.editor is not None else [])
+                        ([tossup.credited_editor()] if tossup.credited_editor() is not None else [])
                         + tossup.co_editor_list()])
 
                     proofreader_name = ""
                     if tossup.proofread and tossup.proofreader is not None:
                         proofreader_name = safe_name(tossup.proofreader)
 
-                    csv_writer.writerow([safe_text(tossup.tossup_text), safe_text(tossup.tossup_answer), safe_category(tossup.category), tossup.author_real_name(), tossup.edited, safe_packet(tossup.packet), tossup.question_number, safe_text(comment_string), tossup.id, editor_name, proofreader_name, tossup.read_carefully, safe_text(build_tag_string(tossup))])
+                    csv_writer.writerow([q_text(tossup.tossup_text), q_text(tossup.tossup_answer), safe_category(tossup.category), tossup.author_real_name(), tossup.edited, safe_packet(tossup.packet), tossup.question_number, safe_text(comment_string), tossup.id, editor_name, proofreader_name, tossup.read_carefully, safe_text(build_tag_string(tossup))])
 
                 csv_writer.writerow([])
 
@@ -7309,14 +7425,14 @@ def export_question_set(request, qset_id, output_format):
                     comment_string = build_comment_string(bonus_content_type_id, bonus.id)
 
                     editor_name = join_names([safe_name(w) for w in
-                        ([bonus.editor] if bonus.edited and bonus.editor is not None else [])
+                        ([bonus.credited_editor()] if bonus.credited_editor() is not None else [])
                         + bonus.co_editor_list()])
 
                     proofreader_name = ""
                     if bonus.proofread and bonus.proofreader is not None:
                         proofreader_name = safe_name(bonus.proofreader)
 
-                    csv_writer.writerow([safe_text(bonus.leadin), safe_text(bonus.part1_text), safe_text(bonus.part1_answer), bonus.part1_difficulty, safe_text(bonus.part2_text), safe_text(bonus.part2_answer), bonus.part2_difficulty, safe_text(bonus.part3_text), safe_text(bonus.part3_answer), bonus.part3_difficulty, safe_category(bonus.category), bonus.author_real_name(), bonus.edited, safe_packet(bonus.packet), bonus.question_number, safe_text(comment_string), bonus.id, editor_name, proofreader_name, bonus.read_carefully, safe_text(build_tag_string(bonus))])
+                    csv_writer.writerow([q_text(bonus.leadin), q_text(bonus.part1_text), q_text(bonus.part1_answer), bonus.part1_difficulty, q_text(bonus.part2_text), q_text(bonus.part2_answer), bonus.part2_difficulty, q_text(bonus.part3_text), q_text(bonus.part3_answer), bonus.part3_difficulty, safe_category(bonus.category), bonus.author_real_name(), bonus.edited, safe_packet(bonus.packet), bonus.question_number, safe_text(comment_string), bonus.id, editor_name, proofreader_name, bonus.read_carefully, safe_text(build_tag_string(bonus))])
 
                 csv_writer.writerow([])
                 entries = qset.setwidedistributionentry_set.all()
@@ -8622,6 +8738,25 @@ def bulk_change_set(request, qset_id):
                     bulk_edit_questions(True, change_tossups, change_bonuses, qset, user)
 
                     message = "Successfully edited questions."
+                    message_class = 'alert-box success'
+                    cache.clear()
+                    return render(request, 'bulk_change_set.html',
+                                             {'user': user,
+                                              **_bulk_change_lists(qset),
+                                              'qset': qset,
+                                              'message': message,
+                                              'message_class': message_class})
+                elif (operation in ('head-edit', 'head-unedit')
+                      and qset.head_edit_status and qset.is_head_editor(user)):
+                    on = operation == 'head-edit'
+                    now = timezone.now()
+                    for q in list(change_tossups) + list(change_bonuses):
+                        if on and not q.head_edited:
+                            q.head_editor, q.head_edited_date = user, now
+                        q.head_edited = on
+                        q.save_question(QUESTION_CHANGE, user)
+                    message = ("Marked questions head edited." if on
+                               else "Marked questions not head edited.")
                     message_class = 'alert-box success'
                     cache.clear()
                     return render(request, 'bulk_change_set.html',
@@ -10597,6 +10732,37 @@ def _question_constraints(qset, qtype, qid):
     """Both directions, since a rule about A and B belongs to both of them."""
     return qset.order_constraints.filter(
         Q(source_type=qtype, source_id=qid) | Q(target_type=qtype, target_id=qid))
+
+
+def _apply_head_edit(request, qset, question, user):
+    """Set or clear the head-edited flag from the edit page's checkbox.
+
+    Only a head editor (or an owner) has the checkbox, and only on a set with
+    head_edit_status on; anyone else's save leaves the flag alone. The page
+    carries a head_edit_shown marker beside the box, since an unticked
+    checkbox posts nothing at all."""
+    if not (qset.head_edit_status and request.POST.get('head_edit_shown')
+            and qset.is_head_editor(user)):
+        return
+    wanted = 'head_edited' in request.POST
+    if wanted and not question.head_edited:
+        question.head_editor = user
+        question.head_edited_date = timezone.now()
+    question.head_edited = wanted
+
+
+def _head_edit_ctx(qset, user):
+    on = bool(qset and qset.head_edit_status)
+    return {'head_edit_on': on, 'can_head_edit': on and qset.is_head_editor(user)}
+
+
+def _constraint_ctx(qset, qtype, question):
+    """What _order_constraints.html needs. Every render of an edit page passes
+    this -- the page after a save included -- or the panel silently vanishes."""
+    return {'constraint_qtype': qtype,
+            'constraint_qid': question.id if question else None,
+            'constraint_rows': (_constraint_rows(qset, qtype, question.id)
+                                if question else [])}
 
 
 def _constraint_rows(qset, qtype, qid):

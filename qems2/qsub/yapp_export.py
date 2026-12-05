@@ -56,7 +56,7 @@ words, and are buzzable. Only the parenthesized guide itself is non-word text.
 import html as _html
 import re as _re
 
-from .utils import escape_unpaired_underscores, repair_pg_anchors
+from .utils import escape_unpaired_underscores, repair_pg_anchors, tidy_format_edges
 
 #: Value of the top-level ``version`` field on a YAPP2 packet. Minor bumps only
 #: add optional fields, and readers match on the ``yapp2/`` prefix, so raising
@@ -107,7 +107,7 @@ def qems_to_yapp_html(text, anchors=False):
         return ''
     # An underscore with no partner (~TK_119~) is literal, as it is in the
     # editor; left as a marker it underlined the rest of the question.
-    text = escape_unpaired_underscores(text)
+    text = escape_unpaired_underscores(tidy_format_edges(text))
     # An anchor caught around its own guide goes on the word (see utils).
     text = repair_pg_anchors(text)
 

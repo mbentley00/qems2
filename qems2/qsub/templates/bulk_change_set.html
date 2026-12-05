@@ -38,6 +38,14 @@
             <option value="uncommented">No comments</option>
             <option value="packeted">In a packet</option>
             <option value="unpacketized">Not in a packet</option>
+            {% if qset.head_edit_status %}
+            <option value="headedited">Head edited</option>
+            <option value="notheadedited">Not head edited</option>
+            {% endif %}
+            <option value="power-any">Has (*) or (+)</option>
+            <option value="power">Has power (*)</option>
+            <option value="superpower">Has superpower (+)</option>
+            <option value="nopower">No power mark</option>
         </select>
         <span class="bulk-counts"><span class="bulk-shown"></span> shown &middot; <span class="bulk-selected">0</span> selected</span>
         <button type="button" class="button tiny secondary bulk-select-shown">Select shown</button>
@@ -67,7 +75,9 @@
             <tr data-author="{{ tossup.author|escape }}"
                 data-category="{{ tossup.category|escape }}"
                 data-packet="{% if tossup.packet %}{{ tossup.packet|escape }}{% endif %}"
-                data-edited="{% if tossup.edited_date %}1{% else %}0{% endif %}">
+                data-edited="{% if tossup.edited %}1{% else %}0{% endif %}"
+                data-headedited="{% if tossup.head_edited %}1{% else %}0{% endif %}"
+                data-power="{% if tossup.has_power %}p{% endif %}{% if tossup.has_superpower %}s{% endif %}">
                 <td>{{ tossup.author|escape }}</td>
                 <td><a href="/edit_tossup/{{ tossup.id }}">{{ tossup.tossup_text|safe|preview|question_html }}</a></td>
                 <td><a href="/edit_tossup/{{ tossup.id }}">{{ tossup.tossup_answer|safe|preview|answer_html }}</a></td>
@@ -76,7 +86,7 @@
                 <td>{% if tossup.packet %}<a href="/view_packet/{{ tossup.packet.id }}/" title="Open this packet">{{ tossup.packet }}</a>{% else %}Not in packet{% endif %}</td>
                 <td>{{ tossup.created_date|to_short_datetime }}</td>
                 <td>{{ tossup.last_changed_date|to_short_datetime }}</td>
-                <td>{% if tossup.edited_date %} {{ tossup.edited_date|to_short_datetime }} {% endif %}</td>
+                <td>{% if tossup.edited and tossup.edited_date %} {{ tossup.edited_date|to_short_datetime }} {% endif %}</td>
                 <td>
                 {% include "_comment_cell.html" with comments=tossup.cached_comments kind="tossup" question=tossup %}
                 </td>
@@ -105,6 +115,10 @@
             <option value="uncommented">No comments</option>
             <option value="packeted">In a packet</option>
             <option value="unpacketized">Not in a packet</option>
+            {% if qset.head_edit_status %}
+            <option value="headedited">Head edited</option>
+            <option value="notheadedited">Not head edited</option>
+            {% endif %}
         </select>
         <span class="bulk-counts"><span class="bulk-shown"></span> shown &middot; <span class="bulk-selected">0</span> selected</span>
         <button type="button" class="button tiny secondary bulk-select-shown">Select shown</button>
@@ -134,7 +148,8 @@
             <tr data-author="{{ bonus.author|escape }}"
                 data-category="{{ bonus.category|escape }}"
                 data-packet="{% if bonus.packet %}{{ bonus.packet|escape }}{% endif %}"
-                data-edited="{% if bonus.edited_date %}1{% else %}0{% endif %}">
+                data-edited="{% if bonus.edited %}1{% else %}0{% endif %}"
+                data-headedited="{% if bonus.head_edited %}1{% else %}0{% endif %}">
                 <td>{{ bonus.author|escape }}</td>
                 <td><a href="/edit_bonus/{{ bonus.id }}/">{{ bonus|bonus_leadin }}</a></td>
                 <td><a href="/edit_bonus/{{ bonus.id }}/">{{ bonus|bonus_answers }}</a></td>
@@ -143,7 +158,7 @@
                 <td>{% if bonus.packet %}<a href="/view_packet/{{ bonus.packet.id }}/" title="Open this packet">{{ bonus.packet }}</a>{% else %}Not in packet{% endif %}</td>
                 <td>{{ bonus.created_date|to_short_datetime }}</td>
                 <td>{{ bonus.last_changed_date|to_short_datetime }}</td>
-                <td>{% if bonus.edited_date %} {{ bonus.edited_date|to_short_datetime }} {% endif %}</td>
+                <td>{% if bonus.edited and bonus.edited_date %} {{ bonus.edited_date|to_short_datetime }} {% endif %}</td>
                 <td>
                 {% include "_comment_cell.html" with comments=bonus.cached_comments kind="bonus" question=bonus %}
                 </td>
@@ -166,6 +181,10 @@
         <ul class="small-block-grid-5">
             <li><input type="radio" name="change-type" value="edit" checked /><label>Mark as edited</label></li>
             <li><input type="radio" name="change-type" value="unedit" /><label>Mark as unedited</label></li>
+            {% if qset|can_head_edit:user %}
+            <li><input type="radio" name="change-type" value="head-edit" /><label>Mark as head edited</label></li>
+            <li><input type="radio" name="change-type" value="head-unedit" /><label>Mark as not head edited</label></li>
+            {% endif %}
             <li><input type="radio" name="change-type" value="lock" /><label>Lock</label></li>
             <li><input type="radio" name="change-type" value="unlock" /><label>Unlock</label></li>
             <li><input type="radio" name="change-type" value="delete" /><label>Delete</label></li>
@@ -246,9 +265,16 @@ $(function () {
                     var edited = $r.attr('data-edited') === '1';
                     var commented = $r.data('hascomments') === '1';
                     var packeted = ($r.attr('data-packet') || '') !== '';
+                    var headEdited = $r.attr('data-headedited') === '1';
+                    var power = $r.attr('data-power') || '';
                     ok = (status === 'edited' && edited) || (status === 'unedited' && !edited)
                        || (status === 'commented' && commented) || (status === 'uncommented' && !commented)
-                       || (status === 'packeted' && packeted) || (status === 'unpacketized' && !packeted);
+                       || (status === 'packeted' && packeted) || (status === 'unpacketized' && !packeted)
+                       || (status === 'headedited' && headEdited) || (status === 'notheadedited' && !headEdited)
+                       || (status === 'power-any' && power !== '')
+                       || (status === 'power' && power.indexOf('p') !== -1)
+                       || (status === 'superpower' && power.indexOf('s') !== -1)
+                       || (status === 'nopower' && power === '');
                 }
                 $r.toggle(ok);
                 if (ok) { shown++; }

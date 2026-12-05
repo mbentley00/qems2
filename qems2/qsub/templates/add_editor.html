@@ -4,12 +4,12 @@
 {% include "header.html" %}
 {% endblock %}
 
-{% block title %}Add Editor - QEMS3{% endblock %}
+{% block title %}{% if head %}Add Head Editor{% else %}Add Editor{% endif %} - QEMS3{% endblock %}
 
 {% block content %}
 {% load static %}
 
-<h3 class="page-header">Add Editors to {{ qset.name }}</h3>
+<h3 class="page-header">{% if head %}Add Head Editors{% else %}Add Editors{% endif %} to {{ qset.name }}</h3>
 <form action="" method="post">
     {% csrf_token %}
     <div class="row">
@@ -17,7 +17,7 @@
             <table class="tablesorter table-striped table-hover">
                 <thead>
                 <tr>
-                    <th>Available Editors</th>
+                    <th>{% if head %}Available Head Editors{% else %}Available Editors{% endif %}</th>
                     <th>Add to Set?</th>
                 </tr>
                 </thead>
@@ -32,7 +32,7 @@
             </table>
         </div>
     </div>
-    <input type="submit" value="Add Editors" class="button primary right" />
+    <input type="submit" value="{% if head %}Add Head Editors{% else %}Add Editors{% endif %}" class="button primary right" />
 </form>
 
 {% endblock %}

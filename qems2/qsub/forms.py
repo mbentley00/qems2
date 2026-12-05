@@ -78,7 +78,9 @@ class QuestionSetForm(forms.ModelForm):
                    'ai_auto_review',
                    # Set from the Style Check page's rule list. Never rendered
                    # here, so a settings save used to wipe it.
-                   'disabled_style_rules']
+                   'disabled_style_rules',
+                   # Who the head editors are is a role, set on the Writers tab.
+                   'head_editors']
 
     def clean_question_table_columns(self):
         """Only keys the model knows, in its own order. The value is a list the
@@ -139,6 +141,20 @@ class QuestionSetForm(forms.ModelForm):
         if not self.data.get('archived_shown'):
             return getattr(self.instance, 'archived', False)
         return self.cleaned_data.get('archived', False)
+
+    def clean(self):
+        cleaned = super(QuestionSetForm, self).clean()
+        # Unquoted guides and "only quoted parentheses are guides" can't both
+        # hold: the set's own guides would read as plain text.
+        if 'pg_quotes' in self.fields and not cleaned.get('pg_quotes', True):
+            cleaned['guides_require_quotes'] = False
+        return cleaned
+
+    def clean_head_edit_status(self):
+        """Owner-only, like archived: no marker, no change."""
+        if not self.data.get('head_edit_shown'):
+            return getattr(self.instance, 'head_edit_status', False)
+        return self.cleaned_data.get('head_edit_status', False)
 
     def clean_favicon_color(self):
         """Only a colour the page offers. The value ends up in markup, and a
@@ -215,8 +231,11 @@ class TossupForm(forms.ModelForm):
         exclude = ['question_set', 'subtype', 'time_period', 'location', 'question_number',
                    'search_question_content', 'search_question_answers', 'question_history',
                    'editor', 'edited_date', 'proofreader', 'proofread_date',
+                   'head_edited', 'head_editor', 'head_edited_date',
                    'created_date', 'last_changed_date', 'all_power',
-                   'tossup_answer_structure', 'co_authors', 'co_editors']
+                   'tossup_answer_structure', 'co_authors', 'co_editors',
+                   # Worked out from the text on save.
+                   'has_power', 'has_superpower']
 
     def __init__(self, *args, **kwargs):
         qset_id = kwargs.pop('qset_id', None)
@@ -306,6 +325,7 @@ class BonusForm(forms.ModelForm):
         exclude = ['question_set', 'subtype', 'time_period', 'location', 'question_number',
                    'search_question_content', 'search_question_answers', 'question_history',
                    'editor', 'edited_date', 'proofreader', 'proofread_date',
+                   'head_edited', 'head_editor', 'head_edited_date',
                    'created_date', 'last_changed_date',
                    'part1_answer_structure', 'part2_answer_structure', 'part3_answer_structure',
                    'co_authors', 'co_editors']

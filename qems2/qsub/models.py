@@ -228,6 +228,14 @@ class QuestionSet (models.Model):
     address = models.TextField(max_length=200)
     owner = models.ForeignKey('Writer', on_delete=models.CASCADE, related_name='owner')
     co_owners = models.ManyToManyField('Writer', related_name='co_owned_sets', blank=True)
+    # Head editors are editors (they stay in `editor`, with every right that
+    # gives) who can also mark a question head-edited: the pass after the
+    # subject editors'. Owners can always do it too.
+    head_editors = models.ManyToManyField('Writer', related_name='head_edited_sets', blank=True)
+    # Whether questions carry the head-edited status at all. Making someone a
+    # head editor turns it on; an owner who head-edits alone turns it on in
+    # the settings.
+    head_edit_status = models.BooleanField(default=False)
     # When public, the set is listed for all logged-in users, who can request to
     # join it (which emails the owner). It does not grant any access by itself.
     public = models.BooleanField(default=False)
@@ -389,6 +397,11 @@ class QuestionSet (models.Model):
     # \P rules. Off by default, which is QEMS's long-standing behaviour of
     # treating every parenthetical as a guide.
     guides_require_quotes = models.BooleanField(default=False)
+    # The house style for a guide's respelling: ("DID-er-OW") when on, the
+    # default, or (DID-er-OW). Decides what the style check's suggested guides
+    # look like. Off can't be combined with guides_require_quotes, which would
+    # read the set's own guides as plain text (QuestionSetForm.clean).
+    pg_quotes = models.BooleanField(default=True)
 
     # When true, this is a tossup-only tournament: bonuses are not expected and
     # bonus requirements/UI are suppressed.
@@ -488,11 +501,13 @@ class QuestionSet (models.Model):
         ('category', 'Category', True),
         ('tags', 'Tags', True),
         ('length', 'Length', False),
+        ('power', 'Power', False),
         ('packet', 'Packet', True),
         ('created', 'Created', True),
         ('modified', 'Modified', True),
         ('edited', 'Edited', True),
         ('proofread', 'Proofread', True),
+        ('head_edited', 'Head edited', False),
         ('comments', 'Comments', True),
         ('last_comment', 'Last Comment', True),
     ]
@@ -592,6 +607,18 @@ class QuestionSet (models.Model):
     def all_owners(self):
         """The primary owner followed by any co-owners."""
         return [self.owner] + list(self.co_owners.all())
+
+    def is_head_editor(self, writer):
+        """True if the writer may mark questions head-edited: a designated
+        head editor or an owner. Only meaningful when head_edit_status is on."""
+        if writer is None:
+            return False
+        # Still an editor too: someone taken off the set (by whichever of the
+        # several removal paths) keeps no head-editing right from a leftover
+        # head_editors row.
+        return self.is_owner(writer) or (
+            self.head_editors.filter(id=writer.id).exists()
+            and self.editor.filter(id=writer.id).exists())
 
     def disabled_style_rule_set(self):
         """Style-check rule codes turned off for this set."""
@@ -1865,10 +1892,24 @@ class CoCreditMixin(object):
         accounts' usernames after them."""
         return join_names(self.author_names(real=True))
 
-    def editor_names(self, real=True):
-        """Everyone credited with editing: the editor stamp (once the question
-        is marked edited) and any co-editors."""
-        writers = ([self.editor] if self.edited and self.editor_id else []) + self.co_editor_list()
+    def credited_editor(self):
+        """The one editor a question is credited to: its subject editor once
+        it is marked edited, as always; failing that, the head editor who
+        head-edited it. Never both -- a packet names one editor per question."""
+        if self.edited and self.editor_id:
+            return self.editor
+        if getattr(self, 'head_edited', False) and getattr(self, 'head_editor_id', None):
+            return self.head_editor
+        return None
+
+    def editor_names(self, real=True, head_fallback=True):
+        """Everyone credited with editing: the credited editor (see
+        credited_editor) and any co-editors. `head_fallback=False` leaves out a
+        head editor standing in for a subject editor, for the question page,
+        which credits the head edit on a line of its own."""
+        primary = (self.credited_editor() if head_fallback
+                   else (self.editor if self.edited and self.editor_id else None))
+        writers = ([primary] if primary else []) + self.co_editor_list()
         names = []
         for writer in writers:
             name = _writer_display(writer, real)
@@ -1879,8 +1920,57 @@ class CoCreditMixin(object):
     def editor_name(self):
         return join_names(self.editor_names(real=False))
 
+    def page_editor_names(self):
+        """For the question page's "Edited by" line: the subject editor and
+        co-editors only (the head edit has its own line there)."""
+        return self.editor_names(real=False, head_fallback=False)
+
+    def page_editor_name(self):
+        return join_names(self.page_editor_names())
+
     def editor_real_name(self):
         return join_names(self.editor_names(real=True))
+
+
+def stamp_review_fields(question, edit_type, changer):
+    """Who edited / proofread a question and when, kept in step with the flags.
+
+    The stamp follows the flag and nothing else. QUESTION_EDIT used to stamp an
+    edit on its own, and bulk lock/unlock and bulk "mark unedited" all save
+    with it -- so a question nobody had edited got an edited date and an editor
+    while its flag said unedited, and the question table (which prints the
+    date) and the question page and CSV (which read the flag) disagreed.
+
+    A flag that is set and unstamped is stamped (it can arrive without its own
+    edit_type, e.g. edited + proofread checked in one save); an explicit
+    QUESTION_EDIT / QUESTION_PROOFREAD re-stamps; a flag that is cleared clears
+    its stamp."""
+    now = timezone.now()
+    if question.edited:
+        if edit_type == QUESTION_EDIT or question.editor_id is None or question.edited_date is None:
+            question.editor = changer
+            question.edited_date = now
+    else:
+        question.editor = None
+        question.edited_date = None
+    if question.proofread:
+        if (edit_type == QUESTION_PROOFREAD or question.proofreader_id is None
+                or question.proofread_date is None):
+            question.proofreader = changer
+            question.proofread_date = now
+    else:
+        question.proofreader = None
+        question.proofread_date = None
+    # The head-edit flag is only ever set by a head editor (see
+    # views._apply_head_edit, which stamps who and when as it sets it); this
+    # backfills a missing stamp and clears a stale one, like the others.
+    if question.head_edited:
+        if question.head_editor_id is None or question.head_edited_date is None:
+            question.head_editor = question.head_editor or changer
+            question.head_edited_date = question.head_edited_date or now
+    else:
+        question.head_editor = None
+        question.head_edited_date = None
 
 
 class Tossup (CoCreditMixin, models.Model):
@@ -1939,6 +2029,18 @@ class Tossup (CoCreditMixin, models.Model):
     co_editors = models.ManyToManyField(Writer, blank=True, related_name='tossup_co_edited')
     proofread_date = models.DateTimeField(null=True)
     proofreader = models.ForeignKey(Writer, on_delete=models.CASCADE, null=True, related_name='tossup_proofreader')
+    # The head editor's pass, for sets with head_edit_status on. Stamped by
+    # stamp_review_fields like `edited`.
+    head_edited = models.BooleanField(default=False)
+    head_editor = models.ForeignKey(Writer, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='tossup_head_editor')
+    head_edited_date = models.DateTimeField(null=True, blank=True)
+    # Whether the text carries a power (*) / superpower (+) mark, worked out
+    # on every save (power_marks) so lists and searches can filter on it. Read
+    # from the text whatever the set allows: a mark in a set without powers is
+    # exactly what an editor filtering on this wants to find.
+    has_power = models.BooleanField(default=False)
+    has_superpower = models.BooleanField(default=False)
 
     # Calculates character count, ignoring special characters
     def character_count(self):
@@ -1959,6 +2061,15 @@ class Tossup (CoCreditMixin, models.Model):
                                          self.guides_require_quotes())
 
     def save(self, *args, **kwargs):
+        # However the text arrived -- editor, upload, API -- a formatted span
+        # never takes in the space or comma beside it.
+        self.tossup_text = tidy_format_edges(self.tossup_text)
+        self.tossup_answer = tidy_format_edges(self.tossup_answer)
+        self.has_power, self.has_superpower = power_marks(self.tossup_text)
+        # A save that names its fields still has to carry these along.
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None and 'tossup_text' in update_fields:
+            kwargs['update_fields'] = set(update_fields) | {'has_power', 'has_superpower'}
         self.setup_search_fields()
         super(Tossup, self).save(*args, **kwargs)
 
@@ -2018,6 +2129,12 @@ class Tossup (CoCreditMixin, models.Model):
         guide if it has quotation marks in it (see QuestionSet)."""
         qset = self.get_question_set()
         return bool(qset and qset.guides_require_quotes)
+
+    def guides_use_quotes(self):
+        """Whether a guide written for this question is quoted (see
+        QuestionSet.pg_quotes). Quoted unless the set says otherwise."""
+        qset = self.get_question_set()
+        return True if qset is None else bool(qset.pg_quotes)
 
     def structured_answers_enabled(self):
         """True when this set records answer lines as structure (see
@@ -2143,15 +2260,7 @@ class Tossup (CoCreditMixin, models.Model):
             self.created_date = timezone.now()
 
         self.last_changed_date = timezone.now()
-        # The flag can be set without an explicit QUESTION_EDIT (e.g. checked
-        # together with proofread in one save), so backfill a missing stamp.
-        if (edit_type == QUESTION_EDIT) or (self.edited and self.editor is None):
-            self.editor = changer
-            self.edited_date = timezone.now()
-
-        if (edit_type == QUESTION_PROOFREAD) or (self.proofread and self.proofreader is None):
-            self.proofreader = changer
-            self.proofread_date = timezone.now()
+        stamp_review_fields(self, edit_type, changer)
 
         self.tossup_answer = strip_answer_from_answer_line(self.tossup_answer)
         self.tossup_text = repair_pg_anchors(collapse_nested_markup(self.tossup_text))
@@ -2236,6 +2345,11 @@ class Bonus(CoCreditMixin, models.Model):
     co_editors = models.ManyToManyField(Writer, blank=True, related_name='bonus_co_edited')
     proofread_date = models.DateTimeField(null=True)
     proofreader = models.ForeignKey(Writer, on_delete=models.CASCADE, null=True, related_name='bonus_proofreader')
+    # See Tossup.head_edited.
+    head_edited = models.BooleanField(default=False)
+    head_editor = models.ForeignKey(Writer, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='bonus_head_editor')
+    head_edited_date = models.DateTimeField(null=True, blank=True)
 
     # Calculates character count, ignoring special characters
     def character_count(self):
@@ -2268,6 +2382,9 @@ class Bonus(CoCreditMixin, models.Model):
         return deduped
 
     def save(self, *args, **kwargs):
+        for field in ('leadin', 'part1_text', 'part1_answer', 'part2_text',
+                      'part2_answer', 'part3_text', 'part3_answer'):
+            setattr(self, field, tidy_format_edges(getattr(self, field)))
         self.setup_search_fields()
         super(Bonus, self).save(*args, **kwargs)
 
@@ -2328,6 +2445,12 @@ class Bonus(CoCreditMixin, models.Model):
         guide if it has quotation marks in it (see QuestionSet)."""
         qset = self.get_question_set()
         return bool(qset and qset.guides_require_quotes)
+
+    def guides_use_quotes(self):
+        """Whether a guide written for this question is quoted (see
+        QuestionSet.pg_quotes). Quoted unless the set says otherwise."""
+        qset = self.get_question_set()
+        return True if qset is None else bool(qset.pg_quotes)
 
     def structured_answers_enabled(self):
         """True when this set records answer lines as structure (see
@@ -2593,15 +2716,7 @@ class Bonus(CoCreditMixin, models.Model):
             self.created_date = timezone.now()
 
         self.last_changed_date = timezone.now()
-        # See Tossup.save_question: backfill a missing stamp when the flag is
-        # already set (e.g. edited + proofread checked in the same save).
-        if (edit_type == QUESTION_EDIT) or (self.edited and self.editor is None):
-            self.editor = changer
-            self.edited_date = timezone.now()
-
-        if (edit_type == QUESTION_PROOFREAD) or (self.proofread and self.proofreader is None):
-            self.proofreader = changer
-            self.proofread_date = timezone.now()
+        stamp_review_fields(self, edit_type, changer)
 
         if (self.get_bonus_type() == VHSL_BONUS):
             self.leadin = ''

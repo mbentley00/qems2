@@ -55,11 +55,14 @@ button in the question panel brings it back.
             {{ tossup|tossup_html_verbose }}
             </div>
             <p><strong>Written by:</strong> {{ tossup.author_name|escape }} on {{ tossup.created_date }}</p>
-            {% if tossup.editor_names %}
-                <p><strong>Edited by:</strong> {{ tossup.editor_name|escape }}{% if tossup.edited and tossup.editor %} on {{ tossup.edited_date }}{% endif %}</p>
+            {% if tossup.page_editor_names %}
+                <p><strong>Edited by:</strong> {{ tossup.page_editor_name|escape }}{% if tossup.edited and tossup.editor %} on {{ tossup.edited_date }}{% endif %}</p>
             {% endif %}
             {% if tossup.proofread and tossup.proofreader %}
                 <p><strong>Proofread by:</strong> {{ tossup.proofreader|escape }} on {{ tossup.proofread_date }}</p>
+            {% endif %}
+            {% if head_edit_on and tossup.head_edited and tossup.head_editor %}
+                <p><strong>Head edited by:</strong> {{ tossup.head_editor|escape }} on {{ tossup.head_edited_date }}</p>
             {% endif %}
             <p class="qmeta-lastmod"><strong>Last modified:</strong> {{ tossup.last_changed_date }}</p>
         </div>

@@ -282,13 +282,14 @@ def bulk_edit_questions(is_edited, tossups, bonuses, qset, user):
         bonus.save_question(QUESTION_EDIT, user)
         
 def bulk_lock_questions(is_locked, tossups, bonuses, qset, user):
+    # Locking is not editing: QUESTION_CHANGE, so no edit is credited.
     for tossup in tossups:
         tossup.locked = is_locked
-        tossup.save_question(QUESTION_EDIT, user)
-        
+        tossup.save_question(QUESTION_CHANGE, user)
+
     for bonus in bonuses:
         bonus.locked = is_locked
-        bonus.save_question(QUESTION_EDIT, user)    
+        bonus.save_question(QUESTION_CHANGE, user)
 
 def bulk_delete_questions(tossups, bonuses, qset, user):
     for tossup in tossups:
@@ -455,7 +456,7 @@ def move_comments_to_bonus(tossup, bonus):
 def get_question_type_from_string(question_type):
     return QuestionType.objects.get(question_type=question_type)
 
-QUESTION_LIST_RELATED = ('category', 'author__user', 'editor__user', 'packet',
+QUESTION_LIST_RELATED = ('category', 'author__user', 'editor__user', 'head_editor__user', 'packet',
                          'question_set', 'question_type')
 #: Co-credited writers, loaded with a list so printing names costs no query per row.
 QUESTION_LIST_PREFETCH = ('co_authors__user', 'co_editors__user')

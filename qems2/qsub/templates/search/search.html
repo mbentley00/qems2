@@ -15,84 +15,44 @@
 {% if message %}
     <p class="{{ message_class }}">{{ message }}</p>
 {% endif %}
-<form action="" method="get">
-    <p>Leave out accents. Search &quot;Gabriel Garcia Marquez&quot;, not &quot;Gabriel García Márquez&quot;.</p>
-    <div class="row collapse">
-        <div class="small-3 columns">
-            <span class="prefix text-left" for="id_q">Search Term</span>
-        </div>
-        <div class="small-9 columns">
-            <input type="search" id="id_q" name="q" value="{% if search_term %}{{ search_term }}{% endif %}">
-        </div>
+{% comment %}
+One search bar, and the filters on one line beneath it. The tournament and
+category selects carry no labels: what they show ("2027 PACE NSC", "All
+Categories") already says what they are. "All my tournaments" is the
+tournament select's last option (qset=all).
+Accents need no special handling: query and stored text are both folded by
+search_text(), so "García" and "Garcia" find the same questions.
+{% endcomment %}
+<form action="" method="get" class="search-form">
+    <div class="sf-bar">
+        <i class="fa fa-magnifying-glass sf-icon" aria-hidden="true"></i>
+        <input type="search" id="id_q" name="q" aria-label="Search"
+               placeholder="Search questions"
+               value="{% if search_term %}{{ search_term }}{% endif %}"{% if not search_term %} autofocus{% endif %}>
+        <button type="submit" class="button primary sf-go">Search</button>
     </div>
-    <div class="row">
-        <div class="small-6 columns">
-            <div class="row collapse">
-                <div class="small-4 columns">
-                    <span class="prefix text-left" for="id-qset">Tournament</span>
-                </div>
-                <div class="small-8 columns">
-                    <select class="form-control" id="id_qset" name="qset">
-                        {% for qset in q_sets %}
-                            <option value="{{ qset.id }}"{% if selected_qset and qset == selected_qset %} selected{% endif %}>{{ qset.name }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-            </div>
-        </div>
-        <div class="small-6 columns">
-            <div class="row collapse">
-                <div class="small-3 columns">
-                    <span class="prefix text-left" for="id_category">Category</span>
-                </div>
-                <div class="small-9 columns">
-                    <select class="form-control" id="id_category" name="category">
-                        <option value="All" {% if search_category == "All" %} selected {% endif %}>All Categories</option>
-                        {% for cat in categories %}
-                        <option value="{{ cat }}" {% if search_category == cat %} selected {% endif %}>{{ cat }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-            </div>
-        </div>
-    </div>
-    <div class="row">
-        <div class="small-6 columns">
-            <label>Search All Tournaments I Have Access To</label>
-            {% if search_all_selected == "checked" %}
-                <input checked="checked" id="id_models_2" name="models" type="checkbox" value="qsub.search_all" />
-            {% else %}
-                <input id="id_models_2" name="models" type="checkbox" value="qsub.search_all" />
-            {% endif %}
-        </div>
-        <div class="small-6 columns">
-            <label>Question Types to Search</label>
-            {% if tossups_selected == "checked" %}
-                <input checked="checked" id="id_models_0" name="models" type="checkbox" value="qsub.tossup" />
-            {% else %}
-                <input id="id_models_0" name="models" type="checkbox" value="qsub.tossup" />
-            {% endif %}
-            <label for="id_models_0">Tossups</label>
-            {% if bonuses_selected == "checked" %}
-                <input checked="checked" id="id_models_1" name="models" type="checkbox" value="qsub.bonus" />
-            {% else %}
-                <input id="id_models_1" name="models" type="checkbox" value="qsub.bonus" />
-            {% endif%}
-            <label for="id_models_1">Bonuses</label>
-            {% comment %}
-            Searching the answer lines alone: the question is what has this set
-            already asked about, where a match inside somebody's clue is noise.
-            {% endcomment %}
-            {% if answers_only %}
-                <input checked="checked" id="id_answers_only" name="answers_only" type="checkbox" value="1" />
-            {% else %}
-                <input id="id_answers_only" name="answers_only" type="checkbox" value="1" />
-            {% endif %}
-            <label for="id_answers_only">Answer lines only</label>
-        </div>
-    </div>
-    <div class="search-actions">
-        <input type="submit" value="Search" class="button primary" />
+    <div class="sf-filters">
+        <select id="id_qset" name="qset" aria-label="Tournament" class="sf-select">
+            {% for qset in q_sets %}
+                <option value="{{ qset.id }}"{% if selected_qset and qset == selected_qset and search_all_selected != 'checked' %} selected{% endif %}>{{ qset.name }}</option>
+            {% endfor %}
+            <option value="all"{% if search_all_selected == 'checked' %} selected{% endif %}>All my tournaments</option>
+        </select>
+        <select id="id_category" name="category" aria-label="Category" class="sf-select">
+            <option value="All" {% if search_category == "All" %} selected {% endif %}>All Categories</option>
+            {% for cat in categories %}
+            <option value="{{ cat }}" {% if search_category == cat %} selected {% endif %}>{{ cat }}</option>
+            {% endfor %}
+        </select>
+        <span class="sf-sep" aria-hidden="true"></span>
+        <label class="sf-chip"><input type="checkbox" id="id_models_0" name="models" value="qsub.tossup"{% if tossups_selected == "checked" %} checked{% endif %}>Tossups</label>
+        <label class="sf-chip"><input type="checkbox" id="id_models_1" name="models" value="qsub.bonus"{% if bonuses_selected == "checked" %} checked{% endif %}>Bonuses</label>
+        {% comment %}
+        Searching the answer lines alone: the question is what has this set
+        already asked about, where a match inside somebody's clue is noise.
+        {% endcomment %}
+        <label class="sf-chip"><input type="checkbox" id="id_answers_only" name="answers_only" value="1"{% if answers_only %} checked{% endif %}>Answer lines only</label>
+        <a class="sf-advanced" href="/advanced_search/{% if selected_qset %}{{ selected_qset.id }}/{% endif %}">Advanced search</a>
     </div>
 </form>
 
@@ -107,9 +67,9 @@ whole-union list is what a search across every set gets.
 $(function () {
     var bySet = JSON.parse(document.getElementById('search-categories-by-set').textContent);
     var every = JSON.parse(document.getElementById('search-categories-all').textContent);
-    var $qset = $('#id_qset'), $all = $('#id_models_2'), $cat = $('#id_category');
+    var $qset = $('#id_qset'), $cat = $('#id_category');
     function repopulate() {
-        var list = $all.is(':checked') ? every : (bySet[$qset.val()] || []);
+        var list = $qset.val() === 'all' ? every : (bySet[$qset.val()] || []);
         var chosen = $cat.val();
         $cat.empty().append($('<option>').val('All').text('All Categories'));
         $.each(list, function (_, c) { $cat.append($('<option>').val(c).text(c)); });
@@ -117,12 +77,14 @@ $(function () {
         $cat.val($.inArray(chosen, list) >= 0 ? chosen : 'All');
     }
     $qset.on('change', repopulate);
-    $all.on('change', repopulate);
 });
 </script>
 
 {% if search_term and result %}
-<div class="panel callout radius text-center"><strong>Results</strong></div>
+<div class="sr-head">
+    <h4 class="sr-title">{{ result|length }} result{{ result|length|pluralize }} for &ldquo;{{ search_term }}&rdquo;</h4>
+    <span class="sr-split">{{ tossup_count }} tossup{{ tossup_count|pluralize }} &middot; {{ bonus_count }} bonus{{ bonus_count|pluralize:"es" }}</span>
+</div>
 {% comment %}
 The set's own question-table columns, so a search looks like the category pages
 of the set it was run from (see the view). The question column prints the whole
@@ -156,11 +118,7 @@ only when the results can come from more than one set.
 </table>
 </div>
 {% elif search_term %}
-<div class="row">
-    <div class="small-12 columns">
-        <p>No results found.</p>
-    </div>
-</div>
+<div class="sr-empty">No results for &ldquo;{{ search_term }}&rdquo;.</div>
 {% endif %}
 
 {% if search_term and result %}
@@ -168,26 +126,50 @@ only when the results can come from more than one set.
 $(function () {
     var term = "{{ search_term|escapejs }}";
     // Tokenize: drop websearch operators/quotes, keep words of 2+ chars.
-    var tokens = term.replace(/["()]/g, ' ').split(/\s+/).filter(function (t) {
+    // Matching ignores accents, as the search does: "Garcia" marks "García".
+    function fold(s) {
+        return s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    }
+    var tokens = fold(term).replace(/["()]/g, ' ').split(/\s+/).filter(function (t) {
         return t.length >= 2 && !/^(or|and|the|not)$/i.test(t);
     });
     if (!tokens.length) { return; }
-    var re = new RegExp('(' + tokens.map(function (t) {
+    var re = new RegExp(tokens.map(function (t) {
         return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    }).join('|') + ')', 'gi');
+    }).join('|'), 'gi');
 
     function esc(s) {
         return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    // Mark the matches in `text`: matched against its folded form, cut from
+    // the original, so the accents stay on screen.
+    function markUp(text) {
+        var folded = '', at = [];
+        for (var i = 0; i < text.length; i++) {
+            var f = fold(text[i]);
+            for (var k = 0; k < f.length; k++) { at.push(i); }
+            folded += f;
+        }
+        at.push(text.length);
+        var out = '', last = 0, m, hit = false;
+        re.lastIndex = 0;
+        while ((m = re.exec(folded)) !== null) {
+            if (!m[0].length) { re.lastIndex++; continue; }
+            var s = at[m.index], e = at[m.index + m[0].length];
+            out += esc(text.slice(last, s)) + '<mark>' + esc(text.slice(s, e)) + '</mark>';
+            last = e;
+            hit = true;
+        }
+        return hit ? out + esc(text.slice(last)) : null;
     }
     function highlight(node) {
         var kids = Array.prototype.slice.call(node.childNodes);
         kids.forEach(function (child) {
             if (child.nodeType === 3) {
-                re.lastIndex = 0;
-                if (re.test(child.nodeValue)) {
-                    re.lastIndex = 0;
+                var html = markUp(child.nodeValue);
+                if (html !== null) {
                     var span = document.createElement('span');
-                    span.innerHTML = esc(child.nodeValue).replace(re, '<mark>$1</mark>');
+                    span.innerHTML = html;
                     child.parentNode.replaceChild(span, child);
                 }
             } else if (child.nodeType === 1 && child.nodeName !== 'MARK') {

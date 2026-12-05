@@ -232,6 +232,17 @@ def get_formatted_question_html_for_bonus_answers(bonus):
 # carries no explicit (*)/(+) power mark of its own.
 _FOR_15_RE = re.compile(r'for 15 points', re.IGNORECASE)
 
+_POWER_MARK_RE = re.compile(r'(?<!\\)\(\*\)')
+_SUPERPOWER_MARK_RE = re.compile(r'(?<!\\)\(\+\)')
+
+
+def power_marks(text):
+    """(has a power mark (*), has a superpower mark (+)) in question text. An
+    escaped \\(*) is a literal, not a mark. Independent of any set setting."""
+    text = text or ''
+    return (bool(_POWER_MARK_RE.search(text)), bool(_SUPERPOWER_MARK_RE.search(text)))
+
+
 def compute_all_power(flag, text):
     if flag is not None:
         return flag
@@ -312,6 +323,8 @@ def get_formatted_question_html(line, allowUnderlines, allowParens, allowNewLine
     line = repair_pg_anchors(line)
     if guidesRequireQuotes and allowParens:
         line = escape_unquoted_parens(line)
+    # Questions saved before tidy-on-save existed render tidy too.
+    line = tidy_format_edges(line)
     if allowUnderlines:
         line = escape_unpaired_underscores(line)
     italicsFlag = False
@@ -790,6 +803,14 @@ def escape_unpaired_underscores(line):
     Escaped characters (``\\_``, ``\\\\``) are skipped."""
     if not line or '_' not in line:
         return line
+    for pos, width in sorted(_unpaired_underscores(line), reverse=True):
+        line = line[:pos] + '\\_' * width + line[pos + width:]
+    return line
+
+
+def _unpaired_underscores(line):
+    """(position, width) of each underline marker escape_unpaired_underscores
+    would treat as a literal underscore."""
     singles, doubles = [], []
     i, n = 0, len(line)
     while i < n:
@@ -816,9 +837,132 @@ def escape_unpaired_underscores(line):
         lone.append((leftover(singles, 1), 1))
     if len(doubles) % 2:
         lone.append((leftover(doubles, 2), 2))
-    for pos, width in sorted(lone, reverse=True):
-        line = line[:pos] + '\\_' * width + line[pos + width:]
-    return line
+    return lone
+
+
+# What tidy_format_edges moves out of a formatted span. Spaces never belong
+# inside one; neither does the punctuation that separates an answer from
+# what follows it. "?" and "!" stay -- they end titles (~Who's Afraid of
+# Virginia Woolf?~) -- and so does "." after an abbreviation (_D.C._).
+_EDGE_PUNCT_LEAD = set(u',;:')
+_EDGE_PUNCT_TRAIL = set(u',;:.')
+_EDGE_QUOTES = set(u'"“”')
+_ABBREVIATIONS = {'jr', 'sr', 'st', 'dr', 'mr', 'mrs', 'ms', 'mt', 'ft', 'co',
+                  'inc', 'ltd', 'bros', 'corp', 'vs', 'etc', 'no', 'vol', 'op'}
+_MARK_TEXT = {'U1': '_', 'U2': '__', 'I': '~', 'B': '\\B'}
+
+
+def _keeps_trailing_period(chars):
+    """True if the "." ending `chars` belongs to the word: an initial or an
+    abbreviation (D.C., J., Jr., St.) or the end of an ellipsis."""
+    word = ''.join(chars[:-1])
+    if word.endswith('.'):
+        return True
+    word = re.split(r'[\s.]', word)[-1]
+    return (len(word) == 1 and word.isalpha()) or word.lower() in _ABBREVIATIONS
+
+
+def tidy_format_edges(line):
+    """Move spaces and separating punctuation out of the edges of underlined,
+    bolded and italicized spans: ``_Achebe, _`` becomes ``_Achebe_, `` and a
+    span left with nothing in it is dropped.
+
+    Formatting a trailing space or comma is invisible in the editor but leaves
+    a stray ``_`` or ``__`` in the raw markup, which breaks anyone formatting
+    a CSV export themselves. A quotation mark leaves the span only when it's
+    unpartnered inside it: ``_“Ode to Joy”_`` becomes ``“_Ode to Joy_”``, while
+    ``_Ode to “Joy”_`` keeps both.
+
+    Markers are read exactly as the renderers read them: ``__`` before ``_``,
+    an escaped character is text, and an underscore with no partner (see
+    escape_unpaired_underscores) is a literal."""
+    if not line or not any(m in line for m in ('_', '~', '\\B')):
+        return line
+    # \B\Bfoo\B\B is one bold span, nested; read in order it is two empty
+    # pairs, and tidying those away would drop the bold altogether. Fold it
+    # first, as save_question does (this can run before it: Model.save).
+    line = collapse_nested_markup(line, ('\\B',))
+    lone = {pos for pos, _w in _unpaired_underscores(line)}
+    # Items are ['c', char] for a movable character, ['t', text] for text
+    # that isn't (an escape, a literal underscore, another \X marker), and
+    # ['m', kind] for a formatting marker.
+    items = []
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if c == '\\' and i + 1 < n:
+            items.append(['m', 'B'] if line[i + 1] == 'B' else ['t', line[i:i + 2]])
+            i += 2
+        elif c == '_':
+            width = 2 if line[i + 1:i + 2] == '_' else 1
+            if i in lone:
+                items.append(['t', line[i:i + width]])
+            else:
+                items.append(['m', 'U2' if width == 2 else 'U1'])
+            i += width
+        elif c == '~':
+            items.append(['m', 'I'])
+            i += 1
+        else:
+            items.append(['c', c])
+            i += 1
+
+    pairs, open_ = [], {}
+    for item in items:
+        if item[0] == 'm':
+            if item[1] in open_:
+                pairs.append((open_.pop(item[1]), item))
+            else:
+                open_[item[1]] = item
+    # Innermost first, so a space between an inner and an outer close ends up
+    # outside both.
+    def where(item):
+        return next(k for k, x in enumerate(items) if x is item)
+    pairs.sort(key=lambda p: where(p[1]) - where(p[0]))
+
+    def char(k):
+        return items[k][1] if 0 <= k < len(items) and items[k][0] == 'c' else None
+
+    def space_at(k):
+        ch = char(k)
+        return ch is not None and ch.isspace()
+
+    for opener, closer in pairs:
+        while True:
+            o, c = where(opener), where(closer)
+            inside = [x[1] for x in items[o + 1:c] if x[0] == 'c']
+            quotes = sum(1 for ch in inside if ch in _EDGE_QUOTES)
+            first, last = char(o + 1), char(c - 1)
+            if first is not None and (first.isspace() or first in _EDGE_PUNCT_LEAD):
+                moved = items.pop(o + 1)
+                # A space moved beside another would print as two.
+                if not (first.isspace() and space_at(o - 1)):
+                    items.insert(o, moved)
+            elif last is not None and (last.isspace() or (
+                    last in _EDGE_PUNCT_TRAIL and not (
+                        last == '.' and _keeps_trailing_period(
+                            [x[1] for x in items[:c] if x[0] in 'ct'])))):
+                moved = items.pop(c - 1)
+                if not (last.isspace() and space_at(c)):
+                    items.insert(c, moved)
+            elif first in _EDGE_QUOTES and last in _EDGE_QUOTES and c - o > 2:
+                items.insert(c, items.pop(c - 1))
+                items.insert(o, items.pop(o + 1))
+            elif first in _EDGE_QUOTES and quotes % 2:
+                items.insert(o, items.pop(o + 1))
+            elif last in _EDGE_QUOTES and quotes % 2:
+                items.insert(c, items.pop(c - 1))
+            else:
+                break
+        o, c = where(opener), where(closer)
+        if c == o + 1:
+            del items[c]
+            del items[o]
+            if space_at(o - 1) and space_at(o):
+                del items[o]
+
+    out = ''.join(_MARK_TEXT[x[1]] if x[0] == 'm' else x[1] for x in items)
+    return out
 
 
 def escape_unquoted_parens(line):

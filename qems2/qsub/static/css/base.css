@@ -294,6 +294,8 @@ html[data-theme="dark"] .qtable-tag { background: var(--qx-elevate); color: var(
    1,400px tall. The table scrolls sideways instead. */
 .search-results-wrap { overflow-x: auto; }
 #search-results .qtable-preview { min-width: 26rem; }
+/* Beside a whole question the answer column was squeezed to a word a line. */
+#search-results .qtable-answer { min-width: 11rem; }
 /* The question column runs to many lines, so everything beside it belongs at
    its first line rather than floating halfway down the row. */
 #search-results td { vertical-align: top; }
@@ -302,9 +304,103 @@ html[data-theme="dark"] .qtable-tag { background: var(--qx-elevate); color: var(
 #search-results th.qtable-col-length { text-align: right; }
 /* Dates and counts are single values; wrapping them made two ragged lines. */
 #search-results .qtable-length, #search-results .qtable-date { white-space: nowrap; }
-/* Search sat on its own line, floated, and the results panel rode up under it. */
-.search-actions { display: flex; justify-content: flex-end; margin: 0 0 1rem; }
-.search-actions .button { margin: 0; }
+/* The search page: one bar, the filters on a line beneath it, then a heading
+   that says how many results there are. */
+.search-form { margin: 0 0 1.5rem; }
+.sf-bar { display: flex; align-items: center; gap: .5rem; padding: .35rem .35rem .35rem 1rem;
+    background: var(--qx-card); border: 1px solid var(--qx-border); border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(20, 20, 40, .04); }
+.sf-bar:focus-within { border-color: var(--qx-primary); box-shadow: 0 0 0 3px rgba(109, 40, 217, .15); }
+.sf-icon { color: var(--qx-muted); font-size: 1rem; }
+.search-form .sf-bar input[type="search"] { flex: 1; min-width: 0; margin: 0; height: 2.6rem;
+    border: 0; box-shadow: none; background: transparent; font-size: 1.05rem; padding: 0 .25rem; }
+.search-form .sf-bar input[type="search"]:focus { outline: none; box-shadow: none; background: transparent; }
+.search-form .sf-go { margin: 0; height: 2.6rem; padding: 0 1.4rem; border-radius: 9px; line-height: 2.6rem; }
+.sf-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem; }
+.search-form select.sf-select { width: auto; max-width: 18rem; margin: 0; height: 2.1rem;
+    padding: 0 2rem 0 .75rem; font-size: .875rem; border-radius: 8px;
+    border: 1px solid var(--qx-border); background-color: var(--qx-card); color: var(--qx-ink); }
+.search-form select.sf-dim { opacity: .45; }
+.sf-sep { width: 1px; height: 1.4rem; background: var(--qx-border); margin: 0 .25rem; }
+/* The checkboxes as toggle chips: the box itself is hidden and the chip's
+   fill says whether it is on. */
+.search-form label.sf-chip { display: inline-flex; align-items: center; margin: 0; height: 2.1rem;
+    padding: 0 .85rem; border: 1px solid var(--qx-border); border-radius: 999px; cursor: pointer;
+    background: var(--qx-card); color: var(--qx-ink); font-size: .875rem; user-select: none;
+    transition: background .12s, border-color .12s, color .12s; }
+.sf-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.search-form label.sf-chip:has(input:checked) { background: rgba(109, 40, 217, .1);
+    border-color: rgba(109, 40, 217, .45); color: var(--qx-primary-dark); font-weight: 600; }
+.search-form label.sf-chip:has(input:focus-visible) { box-shadow: 0 0 0 3px rgba(109, 40, 217, .2); }
+.search-form label.sf-chip:hover { border-color: rgba(109, 40, 217, .45); }
+html[data-theme="dark"] .search-form label.sf-chip:has(input:checked) { background: rgba(139, 92, 246, .18);
+    color: #d6c8fb; border-color: rgba(139, 92, 246, .55); }
+.sr-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem;
+    margin: 0 0 .75rem; padding-bottom: .5rem; border-bottom: 1px solid var(--qx-border); }
+.sr-title { margin: 0; font-size: 1.1rem; font-weight: 600; color: var(--qx-ink); }
+.sr-split { color: var(--qx-muted); font-size: .875rem; }
+.sf-advanced { margin-left: auto; font-size: .875rem; color: var(--qx-primary); white-space: nowrap; }
+.sf-advanced:hover { text-decoration: underline; }
+
+/* Advanced search: the filters in a grid on one card, the columns on another. */
+.adv-titlebar { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.adv-titlebar .page-header { flex: 1; }
+.adv-switch { font-size: .875rem; color: var(--qx-primary); white-space: nowrap; }
+.adv-card { background: var(--qx-card); border: 1px solid var(--qx-border); border-radius: 12px;
+    padding: 1rem 1.1rem; margin-bottom: .9rem; }
+.adv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem 1rem; }
+@media (max-width: 1100px) { .adv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.adv-field { display: flex; flex-direction: column; gap: .25rem; margin: 0; min-width: 0; }
+.adv-field.adv-wide { grid-column: span 2; }
+.adv-field > span { font-size: .75rem; font-weight: 600; letter-spacing: .02em; color: var(--qx-muted);
+    text-transform: uppercase; }
+.adv-form .adv-field select, .adv-form .adv-field input { margin: 0; height: 2.2rem; font-size: .875rem;
+    border-radius: 8px; border: 1px solid var(--qx-border); background-color: var(--qx-card);
+    color: var(--qx-ink); box-shadow: none; padding: 0 .6rem; }
+.adv-form .adv-field select { padding-right: 1.8rem; }
+.adv-form .adv-field input:focus, .adv-form .adv-field select:focus { border-color: var(--qx-primary);
+    box-shadow: 0 0 0 3px rgba(109, 40, 217, .12); outline: none; }
+/* A filter that has been set, against the ones still at Any: accent border,
+   a tint and a heavier value, and its label in the accent too. */
+.adv-form .adv-field select.adv-on, .adv-form .adv-field input.adv-on {
+    border-color: var(--qx-primary); background-color: rgba(109, 40, 217, .07);
+    color: var(--qx-primary-dark); font-weight: 600; }
+.adv-field.adv-field-on > span { color: var(--qx-primary); }
+html[data-theme="dark"] .adv-form .adv-field select.adv-on,
+html[data-theme="dark"] .adv-form .adv-field input.adv-on {
+    background-color: rgba(139, 92, 246, .16); color: #d6c8fb; }
+.adv-count { font-size: .8rem; font-weight: 600; color: var(--qx-primary);
+    background: rgba(109, 40, 217, .1); border-radius: 999px; padding: .15rem .6rem; }
+.adv-chipcell { justify-content: flex-start; }
+.adv-chipcell .sf-chip { align-self: flex-start; }
+.adv-range > div { display: flex; align-items: center; gap: .35rem; }
+.adv-range > div input { flex: 1; min-width: 0; }
+.adv-range i { color: var(--qx-muted); font-style: normal; }
+.adv-section-head { font-size: .75rem; font-weight: 600; letter-spacing: .02em; color: var(--qx-muted);
+    text-transform: uppercase; margin-bottom: .5rem; }
+.adv-cols { display: flex; flex-wrap: wrap; gap: .4rem; }
+.adv-form label.sf-chip, .adv-form .sf-chip { display: inline-flex; align-items: center; margin: 0;
+    height: 2.1rem; padding: 0 .85rem; border: 1px solid var(--qx-border); border-radius: 999px;
+    cursor: pointer; background: var(--qx-card); color: var(--qx-ink); font-size: .875rem;
+    user-select: none; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.adv-form label.sf-chip:has(input:checked) { background: rgba(109, 40, 217, .1);
+    border-color: rgba(109, 40, 217, .45); color: var(--qx-primary-dark); font-weight: 600; }
+.adv-form label.sf-chip:has(input:focus-visible) { box-shadow: 0 0 0 3px rgba(109, 40, 217, .2); }
+html[data-theme="dark"] .adv-form label.sf-chip:has(input:checked) { background: rgba(139, 92, 246, .18);
+    color: #d6c8fb; border-color: rgba(139, 92, 246, .55); }
+.adv-actions { display: flex; align-items: center; gap: .75rem; margin: 0 0 1.5rem; }
+.adv-spacer { flex: 1; }
+.adv-reset { font-size: .875rem; color: var(--qx-muted); }
+.adv-actions .sf-go { margin: 0; height: 2.4rem; padding: 0 1.6rem; border-radius: 9px; line-height: 2.4rem; }
+#adv-results td { vertical-align: top; }
+#adv-results .qtable-preview { min-width: 18rem; }
+#adv-results .qtable-answer { min-width: 9rem; }
+#adv-results .qtable-date { white-space: nowrap; }
+.qtable-status { white-space: nowrap; }
+.qs-badge { display: inline-block; margin: 0 .25rem .2rem 0; padding: .05rem .45rem; border-radius: 999px;
+    font-size: .72rem; background: var(--qx-bg); border: 1px solid var(--qx-border); color: var(--qx-ink); }
+.sr-empty { padding: 2.5rem 1rem; text-align: center; color: var(--qx-muted);
+    background: var(--qx-card); border: 1px dashed var(--qx-border); border-radius: 12px; }
 
 /* Unsaved changes on an edit page: a bar floating at the bottom right of the
    window, so Save is in reach from wherever you are in a long question.

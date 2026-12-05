@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+
+{% block header %}
+{% include "header.html" %}
+{% endblock %}
+
+{% block title %}Advanced Search - QEMS3{% endblock %}
+
+{% block content %}
+{% load static %}
+{% load filters %}
+
+<div class="adv-titlebar">
+    <h3 class="page-header">Advanced Search</h3>
+    <a class="adv-switch" href="/search/{% if selected_qset %}{{ selected_qset.id }}/{% endif %}"><i class="fa fa-magnifying-glass"></i> Search</a>
+</div>
+
+{% if not q_sets %}
+<div class="sr-empty">You aren't on any sets yet.</div>
+{% else %}
+{% comment %}
+Every filter is optional; an empty one doesn't narrow anything. The selects
+whose options belong to one set -- categories, tags, packets, people -- are
+filled from choices_by_set below and follow the Set select. data-value carries
+what was searched, so the refill can select it again.
+{% endcomment %}
+<form method="get" action="/advanced_search/" class="adv-form" id="adv-form">
+    <div class="adv-card">
+        <div class="adv-grid">
+            <label class="adv-field adv-wide">
+                <span>Set</span>
+                <select name="qset" id="adv-qset">
+                    {% for s in q_sets %}<option value="{{ s.id }}"{% if s == selected_qset and not search_all %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+                    <option value="all"{% if search_all %} selected{% endif %}>All my tournaments</option>
+                </select>
+            </label>
+            <label class="adv-field adv-wide">
+                <span>Type</span>
+                <select name="type" data-default="both">
+                    <option value="both">Tossups and bonuses</option>
+                    <option value="tossup"{% if params.type == 'tossup' %} selected{% endif %}>Tossups</option>
+                    <option value="bonus"{% if params.type == 'bonus' %} selected{% endif %}>Bonuses</option>
+                </select>
+            </label>
+
+            <label class="adv-field adv-wide">
+                <span>Question or answer contains</span>
+                <input type="search" name="text" value="{{ params.text|default:'' }}">
+            </label>
+            <label class="adv-field adv-wide">
+                <span>Answer line contains</span>
+                <input type="search" name="answer" value="{{ params.answer|default:'' }}">
+            </label>
+
+            <label class="adv-field">
+                <span>Category</span>
+                <select name="category" data-choices="categories" data-any="Any category" data-value="{{ params.category|default:'' }}"></select>
+            </label>
+            <label class="adv-field">
+                <span>Tag</span>
+                <select name="tag" data-choices="tags" data-any="Any tag" data-value="{{ params.tag|default:'' }}"></select>
+            </label>
+            <label class="adv-field">
+                <span>Packet</span>
+                <select name="packet" data-choices="packets" data-any="Any or none" data-value="{{ params.packet|default:'' }}"
+                        data-extra='[{"value":"any","label":"In a packet"},{"value":"none","label":"Not in a packet"}]'></select>
+            </label>
+            <label class="adv-field">
+                <span>Bonus part difficulty</span>
+                <select name="difficulty">
+                    <option value="">Any</option>
+                    <option value="e"{% if params.difficulty == 'e' %} selected{% endif %}>Easy</option>
+                    <option value="m"{% if params.difficulty == 'm' %} selected{% endif %}>Medium</option>
+                    <option value="h"{% if params.difficulty == 'h' %} selected{% endif %}>Hard</option>
+                </select>
+            </label>
+
+            <label class="adv-field">
+                <span>Tossup power marks</span>
+                <select name="power">
+                    <option value="">Any</option>
+                    <option value="any"{% if params.power == 'any' %} selected{% endif %}>Has (*) or (+)</option>
+                    <option value="power"{% if params.power == 'power' %} selected{% endif %}>Has power (*)</option>
+                    <option value="superpower"{% if params.power == 'superpower' %} selected{% endif %}>Has superpower (+)</option>
+                    <option value="none"{% if params.power == 'none' %} selected{% endif %}>No mark</option>
+                </select>
+            </label>
+            <label class="adv-field">
+                <span>Author</span>
+                <select name="author" data-choices="people" data-any="Anyone" data-value="{{ params.author|default:'' }}"></select>
+            </label>
+            <label class="adv-field">
+                <span>Editor</span>
+                <select name="editor" data-choices="people" data-any="Anyone" data-value="{{ params.editor|default:'' }}"></select>
+            </label>
+            <label class="adv-field">
+                <span>Proofreader</span>
+                <select name="proofreader" data-choices="people" data-any="Anyone" data-value="{{ params.proofreader|default:'' }}"></select>
+            </label>
+            <label class="adv-field">
+                <span>Comments</span>
+                <select name="comments">
+                    <option value="">Any</option>
+                    <option value="yes"{% if params.comments == 'yes' %} selected{% endif %}>Has comments</option>
+                    <option value="no"{% if params.comments == 'no' %} selected{% endif %}>No comments</option>
+                </select>
+            </label>
+
+            {% for field, label in flag_filters %}
+            <label class="adv-field">
+                <span>{{ label }}</span>
+                <select name="{{ field }}">
+                    {% with v=params|lookup:field %}
+                    <option value="">Any</option>
+                    <option value="yes"{% if v == 'yes' %} selected{% endif %}>Yes</option>
+                    <option value="no"{% if v == 'no' %} selected{% endif %}>No</option>
+                    {% endwith %}
+                </select>
+            </label>
+            {% endfor %}
+
+            <div class="adv-field adv-range adv-wide">
+                <span>Created</span>
+                <div><input type="date" name="created_from" value="{{ params.created_from|default:'' }}" aria-label="Created from"><i>&ndash;</i><input type="date" name="created_to" value="{{ params.created_to|default:'' }}" aria-label="Created to"></div>
+            </div>
+            <div class="adv-field adv-range adv-wide">
+                <span>Modified</span>
+                <div><input type="date" name="modified_from" value="{{ params.modified_from|default:'' }}" aria-label="Modified from"><i>&ndash;</i><input type="date" name="modified_to" value="{{ params.modified_to|default:'' }}" aria-label="Modified to"></div>
+            </div>
+            <div class="adv-field adv-range adv-wide">
+                <span>Edited</span>
+                <div><input type="date" name="edited_on_from" value="{{ params.edited_on_from|default:'' }}" aria-label="Edited from"><i>&ndash;</i><input type="date" name="edited_on_to" value="{{ params.edited_on_to|default:'' }}" aria-label="Edited to"></div>
+            </div>
+            <div class="adv-field adv-range">
+                <span>Length (characters)</span>
+                <div><input type="number" min="0" name="length_min" value="{{ params.length_min|default:'' }}" aria-label="Length at least" placeholder="Min"><i>&ndash;</i><input type="number" min="0" name="length_max" value="{{ params.length_max|default:'' }}" aria-label="Length at most" placeholder="Max"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="adv-card">
+        <div class="adv-section-head">
+            <span>Columns</span>
+        </div>
+        <div class="adv-cols" id="adv-cols">
+            {% for c in column_choices %}
+            <label class="sf-chip"><input type="checkbox" name="col" value="{{ c.key }}"{% if c.shown %} checked{% endif %}>{{ c.label }}</label>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="adv-actions">
+        <input type="hidden" name="newtab_shown" value="1">
+        <label class="sf-chip"><input type="checkbox" name="newtab" value="1"{% if new_tab %} checked{% endif %}><i class="fa fa-arrow-up-right-from-square"></i>&nbsp;Open results in new tabs</label>
+        <span class="adv-spacer"></span>
+        <span class="adv-count" id="adv-count" hidden></span>
+        <a class="adv-reset" href="/advanced_search/{% if selected_qset %}{{ selected_qset.id }}/{% endif %}">Clear</a>
+        <button type="submit" name="run" value="1" class="button primary sf-go">Search</button>
+    </div>
+</form>
+
+{{ choices_by_set|json_script:"adv-choices" }}
+<script>
+$(function () {
+    var choices = JSON.parse(document.getElementById('adv-choices').textContent);
+    var $set = $('#adv-qset');
+    function fill() {
+        var data = choices[$set.val()] || {};
+        $('#adv-form select[data-choices]').each(function () {
+            var $s = $(this);
+            var keep = $s.val() || String($s.data('value') || '');
+            $s.empty().append($('<option>').val('').text($s.data('any')));
+            ($s.data('extra') || []).forEach(function (o) {
+                $s.append($('<option>').val(o.value).text(o.label));
+            });
+            (data[$s.data('choices')] || []).forEach(function (o) {
+                $s.append($('<option>').val(o.value).text(o.label));
+            });
+            $s.val(keep);
+            if ($s.val() === null) { $s.val(''); }
+        });
+    }
+    fill();
+
+    // A filter that has been set looks set: the control and its label take
+    // the accent, so what is narrowing the search can be read at a glance
+    // rather than by checking every box for something other than "Any". The
+    // Set select is scope, not a filter, and is left alone.
+    function isSet(el) {
+        if (el.name === 'qset' || el.type === 'hidden' || el.type === 'checkbox') { return false; }
+        var dflt = el.getAttribute('data-default') || '';
+        return (el.value || '') !== dflt;
+    }
+    function markSet() {
+        var n = 0;
+        $('#adv-form .adv-field').each(function () {
+            var any = false;
+            $(this).find('input, select').each(function () {
+                var on = isSet(this);
+                $(this).toggleClass('adv-on', on);
+                if (on) { any = true; }
+            });
+            $(this).toggleClass('adv-field-on', any);
+            if (any) { n++; }
+        });
+        $('#adv-count').prop('hidden', n === 0)
+            .text(n + (n === 1 ? ' filter' : ' filters'));
+    }
+    markSet();
+    $('#adv-form').on('input change', 'input, select', markSet);
+
+    $set.on('change', function () {
+        // Another set's packet or tag means nothing here; a category or a
+        // writer is kept where the new list has it too.
+        $('#adv-form select[name=tag], #adv-form select[name=packet]').val('');
+        fill();
+    });
+    $('#adv-form').on('submit', function () {
+        // Unused filters stay out of the URL, so it reads as what was asked.
+        $(this).find('input, select').each(function () {
+            if (this.name && this.name !== 'col' && this.type !== 'checkbox'
+                    && this.type !== 'hidden' && this.value === '') {
+                this.disabled = true;
+            }
+        });
+    });
+});
+</script>
+
+{% if ran %}
+<div class="sr-head">
+    <h4 class="sr-title">{% if truncated %}First {{ result|length }} of {{ total }} results{% else %}{{ total }} result{{ total|pluralize }}{% endif %}</h4>
+    <span class="sr-split">{{ tossup_count }} tossup{{ tossup_count|pluralize }} &middot; {{ bonus_count }} bonus{{ bonus_count|pluralize:"es" }}</span>
+</div>
+{% if result %}
+<div class="search-results-wrap">
+<table class="tablesorter table-striped table-hover" id="adv-results">
+    <thead>
+    <tr>{% for col in table_columns %}<th class="qtable-col-{{ col.key }}">{{ col.label }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+    {% autoescape off %}
+    {% for question in result %}
+    <tr>
+        {% if question|class_name == "Tossup" %}
+        {% include "_question_table_cells.html" with q=question qtype="tossup" columns=table_columns %}
+        {% else %}
+        {% include "_question_table_cells.html" with q=question qtype="bonus" columns=table_columns %}
+        {% endif %}
+    </tr>
+    {% endfor %}
+    {% endautoescape %}
+    </tbody>
+</table>
+</div>
+{% else %}
+<div class="sr-empty">Nothing matches these filters.</div>
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

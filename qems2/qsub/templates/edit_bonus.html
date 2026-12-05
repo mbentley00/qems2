@@ -55,11 +55,14 @@ button in the question panel brings it back.
         {{ bonus|bonus_html_verbose }}
         </div>
             <p><strong>Written by:</strong> {{ bonus.author_name|escape }} on {{ bonus.created_date }}</p>
-            {% if bonus.editor_names %}
-                <p><strong>Edited by:</strong> {{ bonus.editor_name|escape }}{% if bonus.edited and bonus.editor %} on {{ bonus.edited_date }}{% endif %}</p>
+            {% if bonus.page_editor_names %}
+                <p><strong>Edited by:</strong> {{ bonus.page_editor_name|escape }}{% if bonus.edited and bonus.editor %} on {{ bonus.edited_date }}{% endif %}</p>
             {% endif %}
             {% if bonus.proofread and bonus.proofreader %}
                 <p><strong>Proofread by:</strong> {{ bonus.proofreader|escape }} on {{ bonus.proofread_date }}</p>
+            {% endif %}
+            {% if head_edit_on and bonus.head_edited and bonus.head_editor %}
+                <p><strong>Head edited by:</strong> {{ bonus.head_editor|escape }} on {{ bonus.head_edited_date }}</p>
             {% endif %}
             <p class="qmeta-lastmod"><strong>Last modified:</strong> {{ bonus.last_changed_date }}</p>
         </div>

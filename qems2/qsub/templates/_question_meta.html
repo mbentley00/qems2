@@ -61,6 +61,11 @@ Include with `q` (the tossup or bonus) and `qtype`; uses the page's `form`,
                 <label class="qmenu-check">{{ form.locked }} <span>Locked</span></label>
                 <label class="qmenu-check">{{ form.edited }} <span>Edited</span></label>
                 {% endif %}
+                {% if head_edit_on %}
+                {% comment %}Only head editors and owners can change it (views._apply_head_edit); everyone else sees it.{% endcomment %}
+                {% if can_head_edit %}<input type="hidden" name="head_edit_shown" value="1">{% endif %}
+                <label class="qmenu-check"{% if not can_head_edit %} title="Only a head editor can change this"{% endif %}><input type="checkbox" name="head_edited" id="id_head_edited"{% if q.head_edited %} checked{% endif %}{% if not can_head_edit %} disabled{% endif %}> <span>Head edited</span></label>
+                {% endif %}
                 <label class="qmenu-check">{{ form.proofread }} <span>Proofread</span></label>
                 <label class="qmenu-check">{{ form.read_carefully }} <span>Read answer carefully</span></label>
                 {% if qtype == "tossup" %}
