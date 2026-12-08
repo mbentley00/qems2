@@ -1,0 +1,2 @@
+{% load static %}{% if usage_page %}<script>window.QEMS_USAGE = {page: "{{ usage_page|escapejs }}", qset: {{ usage_qset|default:"null" }}};</script>
+<script src="{% static 'js/usage.js' %}?v=1" defer></script>{% endif %}

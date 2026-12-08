@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+
+{% block header %}
+{% include "header.html" %}
+{% endblock %}
+
+{% block title %}Site Usage - QEMS3{% endblock %}
+
+{% block content %}
+{% comment %}
+Built from UsageEvent only (qsub/usage.py): view names, set ids, and element
+identifiers that appear in the site's own source. No question content.
+{% endcomment %}
+<style>
+.usage-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 16px; }
+.usage-filters select { width: auto; margin: 0; }
+.usage-filters label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+.usage-filters input[type=checkbox] { margin: 0; }
+.usage-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.usage-tile { background: var(--qx-card); border: 1px solid var(--qx-border); border-radius: 8px; padding: 12px 14px; }
+.usage-tile .n { font-size: 1.7rem; font-weight: 600; color: var(--qx-ink); line-height: 1.1; }
+.usage-tile .l { color: var(--qx-muted); font-size: .85rem; }
+.usage-daily { display: flex; align-items: flex-end; gap: 2px; height: 120px; padding: 4px 0;
+               border-bottom: 1px solid var(--qx-border); margin-bottom: 4px; }
+.usage-daily a { flex: 1 1 0; height: 100%; display: flex; align-items: flex-end; min-width: 3px; max-width: 36px; }
+.usage-daily span { display: block; width: 100%; background: var(--qx-primary); border-radius: 4px 4px 0 0; min-height: 1px; }
+.usage-daily a:hover span { opacity: .75; }
+.usage-axis { display: flex; justify-content: space-between; color: var(--qx-muted); font-size: .8rem; margin-bottom: 20px; }
+.usage-table td.num, .usage-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-table code { font-size: .85em; }
+.usage-export { float: right; font-size: .85rem; }
+</style>
+
+<h3 class="page-header">Site usage</h3>
+
+{% if not tracking_on %}<div class="alert-box warning">Recording is off (USAGE_TRACKING).</div>{% endif %}
+
+<form method="get" action="/usage/" class="usage-filters">
+    <select name="days" onchange="this.form.submit()">
+        {% for d, label in ranges %}<option value="{{ d }}"{% if d == days %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <select name="qset" onchange="this.form.submit()">
+        <option value="">All sets</option>
+        {% for s in set_choices %}<option value="{{ s.id }}"{% if s.id == qset_filter %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+    <label><input type="checkbox" name="admins" value="1"{% if include_admins %} checked{% endif %} onchange="this.form.submit()"> Include admins</label>
+</form>
+
+<div class="usage-tiles">
+    <div class="usage-tile"><div class="n">{{ totals.users }}</div><div class="l">People</div></div>
+    <div class="usage-tile"><div class="n">{{ totals.sets }}</div><div class="l">Sets</div></div>
+    <div class="usage-tile"><div class="n">{{ totals.pages }}</div><div class="l">Page loads</div></div>
+    <div class="usage-tile"><div class="n">{{ totals.requests }}</div><div class="l">Requests</div></div>
+    <div class="usage-tile"><div class="n">{{ totals.actions }}</div><div class="l">Interactions</div></div>
+</div>
+
+<dl class="tabs" data-tab>
+    <dd class="active"><a href="#usage-overview">Overview</a></dd>
+    <dd><a href="#usage-features">Features</a></dd>
+    <dd><a href="#usage-roles">By role</a></dd>
+    <dd><a href="#usage-actions">Interactions</a></dd>
+    <dd><a href="#usage-people">People</a></dd>
+    <dd><a href="#usage-unused">Unused</a></dd>
+</dl>
+
+<div class="tabs-content">
+
+<div class="content active" id="usage-overview">
+    <h5>People per day</h5>
+    {% if daily %}
+    <div class="usage-daily" role="img" aria-label="People per day">
+        {% for d in daily %}<a title="{{ d.day|date:'D M j' }}: {{ d.users }} {{ d.users|pluralize:'person,people' }}, {{ d.pages }} page load{{ d.pages|pluralize }}, {{ d.actions }} interaction{{ d.actions|pluralize }}"><span style="height: {{ d.bar }}%"></span></a>{% endfor %}
+    </div>
+    <div class="usage-axis"><span>{{ daily.0.day|date:'M j' }}</span><span>{% with daily|last as d %}{{ d.day|date:'M j' }}{% endwith %}</span></div>
+    {% else %}
+    <div class="alert-box info">Nothing recorded yet.</div>
+    {% endif %}
+
+    <h5>Areas</h5>
+    <table class="usage-table tablesorter">
+        <thead><tr><th>Area</th><th class="num">People</th><th class="num">Requests</th><th class="num">Features used</th></tr></thead>
+        <tbody>
+        {% for a in areas %}<tr><td>{{ a.area }}</td><td class="num">{{ a.users }}</td><td class="num">{{ a.hits }}</td><td class="num">{{ a.features }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+
+    <h5>Roles</h5>
+    <table class="usage-table tablesorter">
+        <thead><tr><th>Role</th><th class="num">People</th><th class="num">Requests</th></tr></thead>
+        <tbody>
+        {% for r in role_summary %}<tr><td>{{ r.role }}</td><td class="num">{{ r.users }}</td><td class="num">{{ r.hits }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+
+    <h5>Days</h5>
+    <table class="usage-table tablesorter">
+        <thead><tr><th>Day</th><th class="num">People</th><th class="num">Page loads</th><th class="num">Requests</th><th class="num">Interactions</th></tr></thead>
+        <tbody>
+        {% for d in daily reversed %}<tr><td>{{ d.day|date:'Y-m-d D' }}</td><td class="num">{{ d.users }}</td><td class="num">{{ d.pages }}</td><td class="num">{{ d.requests }}</td><td class="num">{{ d.actions }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="content" id="usage-features">
+    <a class="usage-export" href="/usage/?{{ query }}&csv=features">CSV</a>
+    <table class="usage-table tablesorter">
+        <thead><tr><th>Area</th><th>View</th><th class="num">People</th><th class="num">Sets</th><th class="num">Page loads</th><th class="num">Requests</th><th class="num">Phone %</th><th class="num">Errors</th><th class="num">Avg ms</th><th>Last</th></tr></thead>
+        <tbody>
+        {% for f in feats %}<tr><td>{{ f.area }}</td><td><code>{{ f.name }}</code></td><td class="num">{{ f.users }}</td><td class="num">{{ f.sets }}</td><td class="num">{{ f.pages }}</td><td class="num">{{ f.hits }}</td><td class="num">{{ f.mobile_pct }}</td><td class="num">{{ f.errors|default:'' }}</td><td class="num">{{ f.avg_ms }}</td><td>{{ f.last|date:'Y-m-d H:i' }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="content" id="usage-roles">
+    <a class="usage-export" href="/usage/?{{ query }}&csv=roles">CSV</a>
+    <table class="usage-table tablesorter">
+        <thead><tr><th>View</th>{% for r in roles_present %}<th class="num">{{ r }}</th>{% endfor %}<th class="num">Total</th></tr></thead>
+        <tbody>
+        {% for row in role_rows %}<tr><td><code>{{ row.name }}</code></td>{% for c in row.cells %}<td class="num">{{ c|default:'' }}</td>{% endfor %}<td class="num">{{ row.total }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="content" id="usage-actions">
+    <a class="usage-export" href="/usage/?{{ query }}&csv=interactions">CSV</a>
+    <table class="usage-table tablesorter">
+        <thead><tr><th>Page</th><th>Interaction</th><th class="num">People</th><th class="num">Count</th><th>Last</th></tr></thead>
+        <tbody>
+        {% for a in actions %}<tr><td><code>{{ a.page }}</code></td><td><code>{{ a.name }}</code></td><td class="num">{{ a.users }}</td><td class="num">{{ a.hits }}</td><td>{{ a.last|date:'Y-m-d H:i' }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="content" id="usage-people">
+    <a class="usage-export" href="/usage/?{{ query }}&csv=people">CSV</a>
+    <table class="usage-table tablesorter">
+        <thead><tr><th>User</th><th class="num">Days active</th><th class="num">Requests</th><th class="num">Interactions</th><th class="num">Features</th><th class="num">Phone</th><th>Last</th></tr></thead>
+        <tbody>
+        {% for p in people %}<tr><td>{{ p.user__username }}</td><td class="num">{{ p.days }}</td><td class="num">{{ p.requests }}</td><td class="num">{{ p.actions }}</td><td class="num">{{ p.features }}</td><td class="num">{{ p.mobile|default:'' }}</td><td>{{ p.last|date:'Y-m-d H:i' }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="content" id="usage-unused">
+    <table class="usage-table tablesorter">
+        <thead><tr><th>Area</th><th>View</th></tr></thead>
+        <tbody>
+        {% for u in unused %}<tr><td>{{ u.area }}</td><td><code>{{ u.name }}</code></td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+
+</div>
+
+{% endblock %}

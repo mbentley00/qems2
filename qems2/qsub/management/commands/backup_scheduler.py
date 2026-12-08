@@ -40,6 +40,11 @@ class Command(BaseCommand):
             call_command('backup_db')
         except Exception as ex:  # noqa: BLE001 - never let the loop die
             self.stderr.write('[backup_scheduler] backup failed: {0}'.format(ex))
+        try:
+            from qems2.qsub.usage import prune
+            self.stdout.write('[backup_scheduler] pruned {0} usage events'.format(prune()))
+        except Exception as ex:  # noqa: BLE001
+            self.stderr.write('[backup_scheduler] usage prune failed: {0}'.format(ex))
 
     @staticmethod
     def _latest_backup_age_hours():

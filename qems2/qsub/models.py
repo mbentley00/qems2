@@ -3262,3 +3262,38 @@ class ReferenceDataOverride(models.Model):
 
     def __str__(self):
         return '{0} override: {1}'.format(self.get_dataset_display(), self.term or self.key)
+
+
+class UsageEvent(models.Model):
+    """One use of the site, for the admins' usage page (qsub/usage.py).
+
+    Holds no question content by construction: a view's function name, the
+    set id from the URL, and for clicks only identifiers that already appear
+    in the site's own templates or scripts. Never a path, query string, form
+    field or any text a person typed. Pruned after USAGE_RETENTION_DAYS.
+    """
+
+    VIEW = 'view'
+    UI = 'ui'
+    KIND_CHOICES = ((VIEW, 'Request'), (UI, 'Interaction'))
+
+    at = models.DateTimeField(db_index=True)
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                             related_name='+')
+    kind = models.CharField(max_length=4, choices=KIND_CHOICES)
+    # Requests: the view. Interactions: "<action> <kind>:<identifier>".
+    name = models.CharField(max_length=100)
+    # Interactions: the view that rendered the page the click happened on.
+    page = models.CharField(max_length=60, blank=True, default='')
+    qset_id = models.IntegerField(null=True, blank=True)
+    method = models.CharField(max_length=7, blank=True, default='')
+    status = models.SmallIntegerField(null=True, blank=True)
+    ms = models.PositiveIntegerField(null=True, blank=True)
+    ajax = models.BooleanField(default=False)
+    mobile = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [models.Index(fields=['kind', 'at'])]
+
+    def __str__(self):
+        return '{0} {1} {2}'.format(self.at, self.kind, self.name)

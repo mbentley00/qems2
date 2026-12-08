@@ -57,7 +57,8 @@ class Command(BaseCommand):
             written = os.path.join(backup_dir, 'qems2_{0}.json.gz'.format(stamp))
             with gzip.open(written, 'wt', encoding='utf-8') as fh:
                 call_command('dumpdata', 'qsub', 'django_comments', 'auth.User', 'account', 'sites',
-                             natural_foreign=True, natural_primary=True, indent=0, stdout=fh)
+                             natural_foreign=True, natural_primary=True, indent=0, stdout=fh,
+                             exclude=['qsub.UsageEvent'])
             self.stdout.write('dumpdata wrote ' + written)
 
         # Rotate: keep the newest `retain` backups.

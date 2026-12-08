@@ -1,5 +1,6 @@
 # Django settings for QuEST project.
 import os
+import sys
 
 DEBUG = os.environ.get('DEBUG', 'True') == 'True'
 
@@ -203,6 +204,7 @@ TEMPLATES = [
                 'qems2.qsub.context_processors.debug_flag',
                 'qems2.qsub.context_processors.nav',
                 'qems2.qsub.context_processors.news',
+                'qems2.qsub.context_processors.usage',
             ],
         },
     },
@@ -225,7 +227,14 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'allauth.account.middleware.AccountMiddleware',
+    'qems2.qsub.usage.UsageMiddleware',
 ]
+
+# Usage instrumentation (qsub/usage.py, /usage/). Off under `manage.py test`
+# so tests that count queries aren't thrown by it; its own tests turn it on.
+USAGE_TRACKING = (os.environ.get('USAGE_TRACKING', 'True') == 'True'
+                  and sys.argv[1:2] != ['test'])
+USAGE_RETENTION_DAYS = int(os.environ.get('USAGE_RETENTION_DAYS', 400))
 
 ROOT_URLCONF = 'qems2.urls'
 

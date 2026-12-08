@@ -8,6 +8,7 @@ from qems2.qsub import news_views
 from qems2.qsub import category_merge_views
 from qems2.qsub import full_export_views
 from qems2.qsub import mobile_writer_views as mwv
+from qems2.qsub import usage
 
 import django
 
@@ -199,6 +200,9 @@ urlpatterns = [
     # Site news (news_views.py).
     re_path(r'^news/$', news_views.news),
     re_path(r'^news/dismiss/$', news_views.dismiss_news),
+    # Site usage (usage.py): the admins' page and usage.js's beacon.
+    re_path(r'^usage/$', usage.usage_dashboard),
+    re_path(r'^usage/beacon/$', usage.usage_beacon),
     # The phone writer (mobile_writer_views.py), site admins only.
     re_path(r'^m/write/$', mwv.writer_home),
     re_path(r'^m/write/(?P<qset_id>[0-9]+)/$', mwv.writer_page),

@@ -149,3 +149,12 @@ def nav(request):
         except Exception:
             ctx['nav_new_activity'] = 0
     return ctx
+
+
+def usage(request):
+    """The page name usage.js reports clicks under (qsub/usage.py)."""
+    from .usage import usage_page_context
+    try:
+        return usage_page_context(request)
+    except Exception:
+        return {}

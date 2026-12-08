@@ -20223,3 +20223,134 @@ class FormatEdgeTidyTests(TestCase):
         body = resp.content.decode('utf-8')
         self.assertIn('_Chinua Achebe_,', body)
         self.assertNotIn('Achebe, _', body)
+
+
+@override_settings(USAGE_TRACKING=True)
+class UsageInstrumentationTests(TestCase):
+    """Site usage is recorded by view name and the site's own identifiers,
+    never with anything a question says."""
+
+    SECRET = 'Quetzalcoatlus'
+
+    def _user(self, name):
+        return User.objects.create_user(name, password='pw', email=name + '@test.com')
+
+    def setUp(self):
+        QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
+        self.ou = self._user('us_owner')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.dist = Distribution.objects.create(name='us dist')
+        self.qset = QuestionSet.objects.create(
+            name='Usage Set', date=timezone.now(), host='h', address='', owner=self.owner,
+            num_packets=1, distribution=self.dist)
+        self.owner.question_set_editor.add(self.qset)
+        self.tu = Tossup.objects.create(
+            author=self.owner, question_set=self.qset,
+            tossup_text='This pterosaur is ' + self.SECRET + '.', tossup_answer='_' + self.SECRET + '_',
+            created_date=datetime.now(), last_changed_date=datetime.now())
+        self.client.login(username='us_owner', password='pw')
+
+    def _all_text(self):
+        return ' '.join('{0}|{1}|{2}|{3}'.format(e.name, e.page, e.method, e.qset_id)
+                        for e in UsageEvent.objects.all())
+
+    def test_a_page_is_recorded_by_view_and_set(self):
+        self.client.get('/packet_grid/{0}/?q={1}'.format(self.qset.id, self.SECRET))
+        ev = UsageEvent.objects.get(kind=UsageEvent.VIEW)
+        self.assertEqual((ev.name, ev.qset_id, ev.method, ev.status),
+                         ('packet_grid', self.qset.id, 'GET', 200))
+        self.assertEqual(ev.user, self.ou)
+        self.assertNotIn(self.SECRET, self._all_text())
+
+    def test_editing_a_question_records_nothing_of_it(self):
+        self.client.get('/edit_tossup/{0}/'.format(self.tu.id))
+        self.assertEqual(UsageEvent.objects.get(name='edit_tossup').qset_id, self.qset.id)
+        self.assertNotIn(self.SECRET, self._all_text())
+        self.assertNotIn('pterosaur', self._all_text())
+
+    def test_polling_is_not_recorded(self):
+        self.client.get('/packet_grid_state/{0}/'.format(self.qset.id))
+        self.assertFalse(UsageEvent.objects.exists())
+
+    def test_off_records_nothing(self):
+        with self.settings(USAGE_TRACKING=False):
+            self.client.get('/packet_grid/{0}/'.format(self.qset.id))
+        self.assertFalse(UsageEvent.objects.exists())
+
+    def test_pages_carry_the_beacon(self):
+        body = self.client.get('/packet_grid/{0}/'.format(self.qset.id)).content.decode()
+        self.assertIn('window.QEMS_USAGE = {page: "packet_grid", qset: %d}' % self.qset.id, body)
+        self.assertIn('js/usage.js', body)
+
+    def test_identifiers_must_be_the_sites_own(self):
+        from qems2.qsub.usage import clean_identifier
+        self.assertEqual(clean_identifier('reply-form-123'), 'reply-form-#')
+        self.assertEqual(clean_identifier('edit_tossup'), 'edit_tossup')
+        self.assertIsNone(clean_identifier('tag-' + self.SECRET))
+        self.assertIsNone(clean_identifier('has space'))
+        self.assertIsNone(clean_identifier('x' * 80))
+
+    def _beacon(self, payload):
+        return self.client.post('/usage/beacon/', data=json.dumps(payload),
+                                content_type='text/plain')
+
+    def test_beacon_keeps_known_controls_and_drops_the_rest(self):
+        resp = self._beacon({'page': 'edit_tossup', 'qset': self.qset.id, 'events': [
+            ['click', 'cmd:bold'],
+            ['click', 'id:reply-form-#'],
+            ['click', 'id:' + self.SECRET],
+            ['click', 'text:' + self.SECRET],
+            ['type', 'cmd:bold'],
+            'junk',
+        ]})
+        self.assertEqual(resp.status_code, 204)
+        names = sorted(UsageEvent.objects.filter(kind=UsageEvent.UI).values_list('name', flat=True))
+        self.assertEqual(names, ['click cmd:bold', 'click id:reply-form-#'])
+        ev = UsageEvent.objects.filter(kind=UsageEvent.UI).first()
+        self.assertEqual((ev.page, ev.qset_id), ('edit_tossup', self.qset.id))
+        self.assertNotIn(self.SECRET, self._all_text())
+
+    def test_beacon_ignores_unknown_pages_and_signed_out_people(self):
+        self._beacon({'page': self.SECRET, 'events': [['click', 'cmd:bold']]})
+        self.client.logout()
+        self._beacon({'page': 'edit_tossup', 'events': [['click', 'cmd:bold']]})
+        self.assertFalse(UsageEvent.objects.filter(kind=UsageEvent.UI).exists())
+
+    def test_dashboard_is_admins_only(self):
+        body = self.client.get('/usage/').content.decode()
+        self.assertIn('Only a site administrator', body)
+        self.ou.is_superuser = True
+        self.ou.save()
+        other = self._user('us_writer')
+        UsageEvent.objects.create(at=timezone.now(), user=other, kind=UsageEvent.VIEW,
+                                  name='packet_grid', qset_id=self.qset.id, method='GET', status=200)
+        UsageEvent.objects.create(at=timezone.now(), user=other, kind=UsageEvent.UI,
+                                  name='click cmd:bold', page='edit_tossup', qset_id=self.qset.id)
+        resp = self.client.get('/usage/?days=7')
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'packet_grid')
+        self.assertContains(resp, 'click cmd:bold')
+        self.assertContains(resp, 'us_writer')
+        for kind in ('features', 'roles', 'interactions', 'people'):
+            csv_resp = self.client.get('/usage/?days=7&csv=' + kind)
+            self.assertEqual(csv_resp['Content-Type'], 'text/csv')
+        self.assertIn('packet_grid', self.client.get('/usage/?days=7&csv=features').content.decode())
+
+    def test_roles_come_from_membership(self):
+        from qems2.qsub.usage import _roles_for
+        wu = self._user('us_w2')
+        Writer.objects.get(user=wu).question_set_writer.add(self.qset)
+        roles = _roles_for({(self.ou.id, self.qset.id), (wu.id, self.qset.id),
+                            (wu.id, None), (None, None)})
+        self.assertEqual(roles[(self.ou.id, self.qset.id)], 'Owner')
+        self.assertEqual(roles[(wu.id, self.qset.id)], 'Writer')
+        self.assertEqual(roles[(wu.id, None)], 'No set')
+        self.assertEqual(roles[(None, None)], 'Signed out')
+
+    def test_prune_drops_old_events(self):
+        from qems2.qsub.usage import prune
+        UsageEvent.objects.create(at=timezone.now() - timedelta(days=500),
+                                  kind=UsageEvent.VIEW, name='main')
+        UsageEvent.objects.create(at=timezone.now(), kind=UsageEvent.VIEW, name='main')
+        self.assertEqual(prune(400), 1)
+        self.assertEqual(UsageEvent.objects.count(), 1)
