@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+
+{% block title %}{{ qset.name }} - Packet Template - QEMS3{% endblock %}
+
+{% block header %}
+{% include "header.html" %}
+{% endblock %}
+
+{% block content %}
+<h3 class="page-header">Packet Template</h3>
+<ul class="breadcrumbs">
+    <li><a href="/edit_question_set/{{ qset.id }}/">{{ qset.name }}</a></li>
+    <li><a href="/packet_grid/{{ qset.id }}/">Packet Grid</a></li>
+    <li class="current"><a href="/packet_template/{{ qset.id }}/">Packet Template</a></li>
+</ul>
+
+{% if messages %}{% for m in messages %}<div class="alert-box {% if m.tags == 'error' or m.tags == 'warning' %}warning{% else %}success{% endif %}">{{ m }}</div>{% endfor %}{% endif %}
+
+<div class="panel radius pt-panel">
+    <div class="pt-head">{% if summary %}Replace the template{% else %}Upload a template{% endif %}</div>
+    <div class="pt-bar">
+        <form method="post" action="" enctype="multipart/form-data" class="pt-upload">
+            {% csrf_token %}
+            <input type="file" id="packet-template-file" name="sheet" accept=".xlsx,.csv,.tsv,.txt" required
+                   aria-label="Spreadsheet (.xlsx, .csv or .tsv)">
+            <button type="submit" id="upload-packet-template" class="button small primary">{% if summary %}Replace template{% else %}Upload template{% endif %}</button>
+        </form>
+        <span class="pt-examples">
+            <a href="/packet_template_example/{{ qset.id }}/xlsx/" class="button small secondary"><i class="fa fa-file-excel"></i> Example (.xlsx)</a>
+            <a href="/packet_template_example/{{ qset.id }}/csv/" class="button small secondary"><i class="fa fa-file-csv"></i> Example (.csv)</a>
+        </span>
+    </div>
+    <table class="pt-table pt-example">
+        <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for r in example_rows %}
+            <tr>{% for c in r %}<td>{{ c }}</td>{% endfor %}</tr>
+        {% endfor %}
+            <tr><td colspan="{{ columns|length }}" class="pt-more">&hellip;</td></tr>
+        </tbody>
+    </table>
+</div>
+
+{% if summary %}
+<div class="panel radius pt-panel">
+    <div class="pt-bar">
+        <div>
+            <div class="pt-head">Current template</div>
+            <div class="pt-count"><strong>{{ summary.slots }} slots in {{ summary.packets }} packets</strong>
+                <span class="pt-muted">{{ summary.tossups }} tossups, {{ summary.bonuses }} bonuses</span></div>
+        </div>
+        <span class="pt-examples">
+            <a href="/packet_grid/{{ qset.id }}/" class="button small primary">Packet Grid</a>
+            <form method="post" action="">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="remove">
+                <button type="submit" id="remove-packet-template" class="button small alert">Remove template</button>
+            </form>
+        </span>
+    </div>
+    {% if summary.unmatched %}
+    <div class="alert-box warning pt-warning">{{ summary.unmatched }} categor{{ summary.unmatched|pluralize:"y,ies" }} in the template {{ summary.unmatched|pluralize:"is,are" }} not in this set.</div>
+    {% endif %}
+    <table class="pt-table pt-matches">
+        <thead><tr><th>In the template</th><th>Category in this set</th><th class="pt-num">Tossups</th><th class="pt-num">Bonuses</th></tr></thead>
+        <tbody>
+        {% for r in summary.rows %}
+            <tr{% if not r.matched %} class="pt-unmatched"{% endif %}>
+                <td>{{ r.label }}</td>
+                <td>{% if r.matched %}{{ r.matched }}{% else %}&mdash;{% endif %}</td>
+                <td class="pt-num">{{ r.tossups }}</td>
+                <td class="pt-num">{{ r.bonuses }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<style>
+.pt-panel { padding: 22px 24px; }
+.pt-head { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em;
+    font-weight: 600; color: var(--qx-muted, #8a8f9c); margin-bottom: 10px; }
+.pt-bar { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; justify-content: space-between; }
+.pt-bar .pt-head { margin-bottom: 4px; }
+.pt-upload, .pt-examples { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; }
+.pt-bar form { margin: 0; }
+.pt-bar .button, .pt-bar button { margin: 0; white-space: nowrap; }
+.pt-upload input[type=file] { margin: 0; width: auto; max-width: 320px; font-size: 0.9rem; color: var(--qx-ink, #20232e); }
+/* The browser's own "Browse..." button, dressed as one of the site's secondary buttons. */
+.pt-upload input[type=file]::file-selector-button {
+    margin-right: 10px; padding: 8px 14px; border: 1px solid var(--qx-border, #e9e9ef); border-radius: 10px;
+    background: var(--qx-card, #fff); color: var(--qx-ink, #20232e); font: inherit; font-weight: 600; cursor: pointer; }
+.pt-upload input[type=file]::file-selector-button:hover { border-color: #cfc6e6; background: #faf8ff; }
+.pt-count { font-size: 1rem; }
+.pt-muted { color: var(--qx-muted, #8a8f9c); margin-left: 8px; font-size: 0.9rem; }
+.pt-warning { margin: 14px 0 0; }
+.pt-table { width: 100%; margin: 18px 0 0; }
+.pt-table thead, .pt-table tbody tr, .pt-table tbody tr:nth-child(even) { background: none; }
+.pt-table th { padding: 10px 14px 8px; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em;
+    font-weight: 600; color: var(--qx-muted, #8a8f9c); text-align: left; }
+.pt-table td { padding: 7px 14px; font-size: 0.9rem; color: var(--qx-ink, #20232e);
+    border-top: 1px solid var(--qx-border, #e9e9ef); }
+.pt-table .pt-num { text-align: right; width: 90px; }
+.pt-example td:first-child, .pt-example th { white-space: nowrap; }
+.pt-table .pt-more { color: var(--qx-muted, #8a8f9c); }
+.pt-unmatched td { color: #b4530a; font-weight: 600; }
+html[data-theme="dark"] .pt-upload input[type=file]::file-selector-button:hover { background: var(--qx-hover); border-color: #4a4f5c; }
+html[data-theme="dark"] .pt-unmatched td { color: #f0a560; }
+</style>
+{% endblock %}

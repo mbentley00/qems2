@@ -729,6 +729,30 @@ class PacketSlotVacancy(models.Model):
     class Meta:
         unique_together = ('packet', 'question_number', 'question_type')
 
+class PacketTemplateSlot(models.Model):
+    """One line of a set's packetization template: the category planned for a
+    packet slot. The uploaded text is kept as written and matched to the set's
+    categories each time it is used (see packet_template.py), so a category
+    added or renamed later is picked up without a new upload.
+
+    A template is a plan for EMPTY slots only. It labels them on the packet
+    grid and says where an unpacketized question goes; it never moves a
+    question that is already in a packet, so hand changes on the grid stand."""
+    question_set = models.ForeignKey(QuestionSet, on_delete=models.CASCADE,
+                                     related_name='template_slots')
+    packet = models.ForeignKey(Packet, on_delete=models.CASCADE,
+                               related_name='template_slots')
+    question_type = models.CharField(max_length=10)  # 'tossup' or 'bonus'
+    question_number = models.PositiveIntegerField()
+    category = models.CharField(max_length=300, blank=True, default='')
+    subcategory = models.CharField(max_length=300, blank=True, default='')
+
+    class Meta:
+        unique_together = ('packet', 'question_type', 'question_number')
+
+    def label(self):
+        return self.subcategory or self.category
+
 class StyleIssueDismissal(models.Model):
     """Records that a style-check issue was dismissed for a question, so it is
     hidden on future runs. Identified by (question, rule code, token) where the

@@ -1798,6 +1798,7 @@ html[data-theme="dark"] .packet-grid th { border-color: var(--qx-border); color:
 html[data-theme="dark"] .grid-cell.drag-over { background-color: #1b3646 !important; }
 html[data-theme="dark"] .grid-cell-empty:hover { background-color: #1d2c22 !important; }
 html[data-theme="dark"] .cell-category,
+html[data-theme="dark"] .cell-plan { color: #b79cf5; }
 html[data-theme="dark"] .cell-removed-cat,
 html[data-theme="dark"] .unp-counts,
 html[data-theme="dark"] .unp-help,

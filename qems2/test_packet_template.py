@@ -1,0 +1,457 @@
+import io
+import json
+from datetime import datetime
+
+from django.contrib.auth.models import User
+from django.test import TestCase
+from django.utils import timezone
+
+from qems2.qsub.models import *
+
+
+class PacketTemplateTests(TestCase):
+    """An editor uploads a packetization template: a sheet saying which
+    category goes in each slot of each packet. It plans empty slots and never
+    moves a question that is already placed."""
+
+    HEADER = 'Packet,New Packet,Half,Rand,Category,Position,Question Type,Sequence,Subcategory\n'
+
+    def setUp(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self.Upload = SimpleUploadedFile
+        self.ou = User.objects.create_user('ptpl_owner', password='pw', email='ptpl@t.com')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.wu = User.objects.create_user('ptpl_writer', password='pw', email='ptplw@t.com')
+        self.dist = Distribution.objects.create(name='Packet Template Dist')
+        self.e = {}
+        for cat, sub in [('Science', 'Physics'), ('Science', 'Math'), ('Literature', 'American'),
+                         ('History', ''), ('Arts', 'Audio')]:
+            self.e[(cat, sub)] = DistributionEntry.objects.create(
+                distribution=self.dist, category=cat, subcategory=sub)
+        self.qset = QuestionSet.objects.create(
+            name='Template Set', date=timezone.now(), host='h', address='', owner=self.owner,
+            num_packets=2, distribution=self.dist, tossups_per_packet=3, bonuses_per_packet=3)
+        self.owner.question_set_editor.add(self.qset)
+        self.client.login(username='ptpl_owner', password='pw')
+        self.url = '/packet_template/{0}/'.format(self.qset.id)
+
+    def _tossup(self, key, text='t'):
+        return Tossup.objects.create(
+            author=self.owner, question_set=self.qset, tossup_text=text, tossup_answer='_a_',
+            category=self.e[key], created_date=datetime.now(), last_changed_date=datetime.now())
+
+    def _bonus(self, key):
+        return Bonus.objects.create(
+            author=self.owner, question_set=self.qset, leadin='l',
+            part1_text='p1', part1_answer='_a1_', part2_text='p2', part2_answer='_a2_',
+            part3_text='p3', part3_answer='_a3_', category=self.e[key],
+            created_date=datetime.now(), last_changed_date=datetime.now())
+
+    def _sheet(self):
+        # The layout of the real thing: extra columns, a broad Category and a
+        # full-path Subcategory, packets as bare numbers.
+        return self.HEADER + (
+            '1,9,1,0.5,Science,1,Tossup,4,Science - Physics mechanics\n'
+            '1,9,1,0.5,Science,2,Tossup,4,Science - Math any\n'
+            '1,9,1,0.5,History,3,Tossup,4,History - World South Asia\n'
+            '1,9,1,0.5,Thought,1,Bonus,4,Literature - American poetry\n'
+            '2,7,1,0.5,Science,1,Tossup,4,Science - Physics any\n'
+            '2,7,1,0.5,Arts,2,Tossup,4,Arts - Audio - Opera any\n'
+            '2,7,1,0.5,Thought,4,Tossup,4,Philosophy - 500-1600\n')
+
+    def _upload(self, text=None, name='tpl.csv'):
+        return self.client.post(self.url, {'sheet': self.Upload(name, (text or self._sheet()).encode('utf-8'))})
+
+    def _slot(self, packet, qtype, number):
+        return PacketTemplateSlot.objects.get(packet__packet_name=packet, question_type=qtype,
+                                              question_number=number)
+
+    def test_parsing_reads_the_named_columns_and_ignores_the_rest(self):
+        from qems2.qsub import packet_template as pt
+        rows = pt.parse_template_sheet('t.csv', self._sheet().encode('utf-8'))
+        self.assertEqual(len(rows), 7)
+        self.assertEqual(rows[0], {'packet': '1', 'type': 'tossup', 'number': 1,
+                                   'category': 'Science', 'subcategory': 'Science - Physics mechanics'})
+        self.assertEqual(rows[3]['type'], 'bonus')
+
+    def test_parsing_errors_name_the_line(self):
+        from qems2.qsub import packet_template as pt
+        for text, needle in [
+                ('Packet,Category\n1,Science\n', 'Question Number'),
+                ('Packet,Number,Category\n1,1,Science\n', 'Type column'),
+                ('Packet,Number,Type,Category\n1,x,Tossup,Science\n', 'Line 2'),
+                ('Packet,Number,Type,Category\n1,1,Essay,Science\n', 'Line 2'),
+                ('Packet,Number,Type,Category\n1,1,Tossup,Science\n1,1,TU,History\n', 'more than once'),
+                ('Packet,Number,Type,Category\n1,1,Tossup,\n', 'category is blank')]:
+            with self.assertRaises(pt.PacketTemplateError) as cm:
+                pt.parse_template_sheet('t.csv', text.encode('utf-8'))
+            self.assertIn(needle, str(cm.exception))
+
+    def test_xlsx_numbers_are_read_as_whole_packets(self):
+        import openpyxl
+        from qems2.qsub import packet_template as pt
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(['Packet', 'Question Number', 'Type', 'Category'])
+        ws.append([13.0, 2.0, 'Bonus', 'History'])
+        buf = io.BytesIO()
+        wb.save(buf)
+        rows = pt.parse_template_sheet('t.xlsx', buf.getvalue())
+        self.assertEqual((rows[0]['packet'], rows[0]['number']), ('13', 2))
+
+    def test_upload_saves_slots_creates_packets_and_moves_nothing(self):
+        placed = Packet.objects.create(question_set=self.qset, packet_name='Packet 01', created_by=self.owner)
+        tu = self._tossup(('History', ''))
+        tu.packet, tu.question_number = placed, 1
+        tu.save()
+        loose = self._tossup(('Science', 'Physics'))
+        resp = self._upload()
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(PacketTemplateSlot.objects.filter(question_set=self.qset).count(), 7)
+        # "1" is the existing Packet 01; "2" continues its naming.
+        self.assertEqual(sorted(p.packet_name for p in self.qset.packet_set.all()),
+                         ['Packet 01', 'Packet 02'])
+        self.assertEqual(self._slot('Packet 01', 'tossup', 1).label(), 'Science - Physics mechanics')
+        tu.refresh_from_db(); loose.refresh_from_db()
+        self.assertEqual((tu.packet_id, tu.question_number), (placed.id, 1))
+        self.assertIsNone(loose.packet_id)
+
+    def test_a_second_upload_replaces_the_first(self):
+        self._upload()
+        self._upload('Packet,Number,Type,Category\n1,1,Tossup,History\n')
+        self.assertEqual(PacketTemplateSlot.objects.filter(question_set=self.qset).count(), 1)
+        self.assertEqual(self.qset.packet_set.count(), 2)
+
+    def test_a_bad_sheet_leaves_the_template_alone(self):
+        self._upload()
+        resp = self._upload('Packet,Number,Type,Category\n1,zero,Tossup,History\n')
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(PacketTemplateSlot.objects.filter(question_set=self.qset).count(), 7)
+
+    def test_categories_match_the_sets_own_by_name_most_specific_first(self):
+        from qems2.qsub import packet_template as pt
+        index = pt.path_index(self.qset)
+        r = lambda cat, sub: pt.resolve(cat, sub, index)
+        self.assertEqual(r('Science', 'Science - Physics mechanics'), ('Science', 'Physics'))
+        self.assertEqual(r('Science', 'Science - Math any'), ('Science', 'Math'))
+        self.assertEqual(r('Science', 'Physics'), ('Science', 'Physics'))
+        self.assertEqual(r('Arts', 'Arts - Audio - Opera any'), ('Arts', 'Audio'))
+        # The subcategory says where it belongs even when the broad column differs.
+        self.assertEqual(r('Thought', 'Literature - American poetry'), ('Literature', 'American'))
+        self.assertEqual(r('science: physics', ''), ('Science', 'Physics'))
+        self.assertEqual(r('History', ''), ('History',))
+        # Never by a shared word, and never a category the set lacks.
+        self.assertIsNone(r('Thought', 'Philosophy - 500-1600'))
+        self.assertIsNone(r('Computer Science', ''))
+
+    def test_assigning_unpacketized_follows_the_template(self):
+        self._upload()
+        physics1 = self._tossup(('Science', 'Physics'))
+        physics2 = self._tossup(('Science', 'Physics'))
+        physics3 = self._tossup(('Science', 'Physics'))
+        math = self._tossup(('Science', 'Math'))
+        history = self._tossup(('History', ''))
+        audio = self._tossup(('Arts', 'Audio'))
+        lit_bonus = self._bonus(('Literature', 'American'))
+        sci_bonus = self._bonus(('Science', 'Math'))
+        resp = self.client.post('/assign_unpacketized/', {'qset_id': self.qset.id})
+        body = json.loads(resp.content)
+        self.assertTrue(body['success'])
+        self.assertIn('Placed 6', body['message'])
+        self.assertIn('2 left unpacketized', body['message'])
+
+        def where(q):
+            q.refresh_from_db()
+            return (q.packet.packet_name, q.question_number) if q.packet_id else None
+        self.assertEqual(where(physics1), ('Packet 01', 1))
+        self.assertEqual(where(physics2), ('Packet 02', 1))
+        self.assertIsNone(where(physics3))          # no third Physics slot
+        self.assertEqual(where(math), ('Packet 01', 2))
+        self.assertEqual(where(history), ('Packet 01', 3))
+        self.assertEqual(where(audio), ('Packet 02', 2))
+        self.assertEqual(where(lit_bonus), ('Packet 01', 1))
+        self.assertIsNone(where(sci_bonus))         # the template plans no Science bonus
+        self.assertEqual(self.qset.packet_set.count(), 2)   # no overflow packets
+
+        # One undo puts all of them back.
+        undo = json.loads(self.client.post('/undo_packet_grid_change/', {'qset_id': self.qset.id}).content)
+        self.assertTrue(undo['success'])
+        self.assertEqual(Tossup.objects.filter(question_set=self.qset, packet=None).count(), 6)
+        self.assertEqual(Bonus.objects.filter(question_set=self.qset, packet=None).count(), 2)
+
+    def test_a_hand_placed_question_keeps_its_slot(self):
+        self._upload()
+        p1 = Packet.objects.get(question_set=self.qset, packet_name='Packet 01')
+        squatter = self._tossup(('History', ''))
+        squatter.packet, squatter.question_number = p1, 1    # a Physics slot
+        squatter.save()
+        physics = self._tossup(('Science', 'Physics'))
+        self.client.post('/assign_unpacketized/', {'qset_id': self.qset.id})
+        squatter.refresh_from_db(); physics.refresh_from_db()
+        self.assertEqual((squatter.packet_id, squatter.question_number), (p1.id, 1))
+        self.assertEqual((physics.packet.packet_name, physics.question_number), ('Packet 02', 1))
+
+    def test_a_broad_slot_does_not_take_what_a_specific_slot_wants(self):
+        self._upload('Packet,Number,Type,Category\n1,1,Tossup,Science\n1,2,Tossup,Science - Physics\n')
+        physics = self._tossup(('Science', 'Physics'))
+        math = self._tossup(('Science', 'Math'))
+        self.client.post('/assign_unpacketized/', {'qset_id': self.qset.id})
+        physics.refresh_from_db(); math.refresh_from_db()
+        self.assertEqual(physics.question_number, 2)
+        self.assertEqual(math.question_number, 1)
+
+    def test_without_a_template_assigning_works_as_before(self):
+        self._tossup(('History', ''))
+        body = json.loads(self.client.post('/assign_unpacketized/', {'qset_id': self.qset.id}).content)
+        self.assertTrue(body['success'])
+        self.assertNotIn('template', body['message'])
+        self.assertEqual(Tossup.objects.filter(question_set=self.qset, packet=None).count(), 0)
+
+    def test_the_grid_labels_empty_planned_slots_and_has_their_rows(self):
+        self._upload()
+        html = self.client.get('/packet_grid/{0}/'.format(self.qset.id)).content.decode('utf-8')
+        self.assertIn('data-plan="Science - Physics mechanics"', html)
+        self.assertIn('<div class="cell-plan" title="Planned by the packet template">Philosophy - 500-1600</div>', html)
+        # Slot 4 is past the set's three per packet; the row exists, and the
+        # live poll agrees about it so the page does not reload forever.
+        state = json.loads(self.client.get('/packet_grid_state/{0}/'.format(self.qset.id)).content)
+        self.assertEqual(state['shape']['tossup_rows'], 4)
+        self.assertIn('data-qtype="tossup" data-num="4" data-plan="Philosophy - 500-1600"', html)
+
+    def test_the_page_shows_the_matches_and_what_did_not_match(self):
+        self._upload()
+        html = self.client.get(self.url).content.decode('utf-8')
+        self.assertIn('7 slots in 2 packets', html)
+        self.assertIn('1 category in the template is not in this set', html)
+        self.assertIn('Replace template', html)
+
+    def test_remove_drops_the_template_and_moves_nothing(self):
+        self._upload()
+        physics = self._tossup(('Science', 'Physics'))
+        self.client.post('/assign_unpacketized/', {'qset_id': self.qset.id})
+        self.client.post(self.url, {'action': 'remove'})
+        self.assertFalse(PacketTemplateSlot.objects.filter(question_set=self.qset).exists())
+        physics.refresh_from_db()
+        self.assertIsNotNone(physics.packet_id)
+
+    def test_deleting_a_packet_takes_its_slots(self):
+        self._upload()
+        Packet.objects.get(question_set=self.qset, packet_name='Packet 02').delete()
+        self.assertEqual(PacketTemplateSlot.objects.filter(question_set=self.qset).count(), 4)
+
+    def test_the_example_is_this_sets_and_uploads_cleanly(self):
+        from qems2.qsub import packet_template as pt
+        rows = pt.example_rows(self.qset)
+        self.assertEqual(rows[0], ['Packet', 'Question Number', 'Type', 'Category'])
+        self.assertEqual(len(rows) - 1, 2 * (3 + 3))
+        index = pt.path_index(self.qset)
+        self.assertTrue(all(pt.resolve(r[3], '', index) for r in rows[1:]))
+        for fmt in ('csv', 'xlsx'):
+            resp = self.client.get('/packet_template_example/{0}/{1}/'.format(self.qset.id, fmt))
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn('attachment', resp['Content-Disposition'])
+            parsed = pt.parse_template_sheet('e.' + fmt, resp.content)
+            self.assertEqual(len(parsed), 12)
+
+    def test_a_tossups_only_set_needs_no_type_column_and_skips_bonuses(self):
+        from qems2.qsub import packet_template as pt
+        rows = pt.parse_template_sheet('t.csv', b'Packet,Number,Category\n1,1,History\n', tossups_only=True)
+        self.assertEqual(rows[0]['type'], 'tossup')
+        rows = pt.parse_template_sheet(
+            't.csv', b'Packet,Number,Type,Category\n1,1,Tossup,History\n1,1,Bonus,History\n', tossups_only=True)
+        self.assertEqual(len(rows), 1)
+
+    def test_only_editors_can_see_or_set_a_template(self):
+        self.client.logout()
+        self.client.login(username='ptpl_writer', password='pw')
+        self.assertContains(self.client.get(self.url), 'Only an owner or editor')
+        self._upload()
+        self.assertFalse(PacketTemplateSlot.objects.filter(question_set=self.qset).exists())
+        resp = self.client.get('/packet_template_example/{0}/csv/'.format(self.qset.id))
+        self.assertNotIn('Content-Disposition', resp)
+
+    # --- Removing every question from one packet --------------------------
+
+    def _filled_packet(self):
+        packet = Packet.objects.create(question_set=self.qset, packet_name='Packet 01', created_by=self.owner)
+        other = Packet.objects.create(question_set=self.qset, packet_name='Packet 02', created_by=self.owner)
+        placed = [self._tossup(('History', '')), self._tossup(('Science', 'Math')),
+                  self._bonus(('Arts', 'Audio'))]
+        for n, q in enumerate(placed, start=1):
+            q.packet, q.question_number = packet, n
+            q.save()
+        stays = self._tossup(('History', ''))
+        stays.packet, stays.question_number = other, 1
+        stays.save()
+        return packet, placed, stays
+
+    def test_clearing_a_packet_unpacketizes_only_its_questions_and_undoes(self):
+        packet, placed, stays = self._filled_packet()
+        body = json.loads(self.client.post('/clear_packet/', {'packet_id': packet.id}).content)
+        self.assertTrue(body['success'])
+        self.assertIn('Removed 3', body['message'])
+        for q in placed:
+            q.refresh_from_db()
+            self.assertIsNone(q.packet_id)
+            self.assertIsNone(q.question_number)
+        stays.refresh_from_db()
+        self.assertIsNotNone(stays.packet_id)
+        self.assertTrue(Packet.objects.filter(id=packet.id).exists())
+        self.assertEqual(PacketSlotVacancy.objects.filter(packet=packet).count(), 3)
+
+        self.client.post('/undo_packet_grid_change/', {'qset_id': self.qset.id})
+        for n, q in enumerate(placed, start=1):
+            q.refresh_from_db()
+            self.assertEqual((q.packet_id, q.question_number), (packet.id, n))
+
+    def test_only_editors_can_clear_a_packet(self):
+        packet, placed, _ = self._filled_packet()
+        self.client.logout()
+        self.client.login(username='ptpl_writer', password='pw')
+        body = json.loads(self.client.post('/clear_packet/', {'packet_id': packet.id}).content)
+        self.assertFalse(body['success'])
+        placed[0].refresh_from_db()
+        self.assertEqual(placed[0].packet_id, packet.id)
+
+    def test_the_grid_offers_to_clear_each_packet(self):
+        self._filled_packet()
+        html = self.client.get('/packet_grid/{0}/'.format(self.qset.id)).content.decode('utf-8')
+        self.assertIn('clear-packet-btn', html)
+        self.assertIn('grid-toolbar', html)
+
+
+class AssignWithinRulesTests(TestCase):
+    """"Assign unpacketized to packets" obeys the quotas and rules the
+    packetizer obeys, against what each packet already holds; the second
+    button places everything regardless."""
+
+    def setUp(self):
+        self.ou = User.objects.create_user('awr_owner', password='pw', email='awr@t.com')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.dist = Distribution.objects.create(name='Assign Rules Dist')
+        self.e = {c: DistributionEntry.objects.create(distribution=self.dist, category=c, subcategory='')
+                  for c in ('History', 'Science', 'Literature')}
+        self.qset = QuestionSet.objects.create(
+            name='Assign Rules Set', date=timezone.now(), host='h', address='', owner=self.owner,
+            num_packets=2, distribution=self.dist, tossups_per_packet=3, bonuses_per_packet=3)
+        self.owner.question_set_editor.add(self.qset)
+        self.p1 = Packet.objects.create(question_set=self.qset, packet_name='Packet 01', created_by=self.owner)
+        self.p2 = Packet.objects.create(question_set=self.qset, packet_name='Packet 02', created_by=self.owner)
+        self.client.login(username='awr_owner', password='pw')
+
+    def _quota(self, path, low, high):
+        PacketizationEntry.objects.create(
+            question_set=self.qset, path=path, depth=0,
+            min_tossups=low, max_tossups=high, min_bonuses=low, max_bonuses=high)
+
+    def _tu(self, cat, packet=None, number=None):
+        return Tossup.objects.create(
+            author=self.owner, question_set=self.qset, tossup_text='t', tossup_answer='_a_',
+            category=self.e[cat], packet=packet, question_number=number,
+            created_date=datetime.now(), last_changed_date=datetime.now())
+
+    def _assign(self, **extra):
+        data = {'qset_id': self.qset.id}
+        data.update(extra)
+        return json.loads(self.client.post('/assign_unpacketized/', data).content)
+
+    def _packets_of(self, questions):
+        out = []
+        for q in questions:
+            q.refresh_from_db()
+            out.append(q.packet.packet_name if q.packet_id else None)
+        return out
+
+    def test_a_category_at_its_maximum_takes_no_more(self):
+        for cat in ('History', 'Science', 'Literature'):
+            self._quota(cat, 1, 1)
+        placed = self._tu('History', self.p1, 1)
+        history = [self._tu('History'), self._tu('History')]
+        science = [self._tu('Science'), self._tu('Science')]
+        body = self._assign()
+        self.assertTrue(body['success'])
+        self.assertIn('Placed 3', body['message'])
+        self.assertIn('1 left unpacketized', body['message'])
+        # One Science to each packet; the only History slot left is Packet 02's.
+        self.assertEqual(sorted(self._packets_of(science)), ['Packet 01', 'Packet 02'])
+        self.assertEqual(sorted(self._packets_of(history), key=str), [None, 'Packet 02'])
+        placed.refresh_from_db()
+        self.assertEqual((placed.packet_id, placed.question_number), (self.p1.id, 1))
+        self.assertEqual(self.qset.packet_set.count(), 2)
+
+    def test_a_slot_owed_to_another_category_is_not_taken(self):
+        self._quota('History', 1, 2)
+        self._quota('Science', 1, 1)
+        self._quota('Literature', 1, 1)
+        self._tu('History', self.p1, 1)
+        self._tu('Science', self.p1, 2)        # Packet 01's last slot is Literature's
+        history = [self._tu('History'), self._tu('History')]
+        body = self._assign()
+        # One goes where History is short (Packet 02). The other is within
+        # History's maximum everywhere, but every free slot is owed elsewhere.
+        self.assertEqual(sorted(self._packets_of(history), key=str), [None, 'Packet 02'])
+        self.assertIn('1 left unpacketized', body['message'])
+
+    def test_question_order_rules_are_kept(self):
+        anchor = self._tu('History', self.p1, 1)
+        loose = self._tu('Science')
+        QuestionOrderConstraint.objects.create(
+            question_set=self.qset, source_type='tossup', source_id=loose.id,
+            target_type='tossup', target_id=anchor.id,
+            kind=QuestionOrderConstraint.APART, packets=1)
+        for _ in range(4):
+            Tossup.objects.filter(id=loose.id).update(packet=None, question_number=None)
+            self._assign()
+            self.assertEqual(self._packets_of([loose]), ['Packet 02'])
+
+    def test_new_questions_avoid_their_neighbours_category(self):
+        self.qset.tossups_per_packet = 5
+        self.qset.save()
+        self._tu('History', self.p1, 1)
+        self._tu('Science', self.p1, 3)
+        self._tu('Literature', self.p1, 5)
+        for n in range(1, 6):
+            self._tu('Science', self.p2, n)          # Packet 02 is full
+        for _ in range(4):
+            Tossup.objects.filter(packet=self.p1, question_number__in=(2, 4)).delete()
+            self._tu('History')
+            self._tu('Literature')
+            self._assign()
+            row = {q.question_number: q.category.category
+                   for q in Tossup.objects.filter(packet=self.p1).select_related('category')}
+            # History beside History, or Literature beside Literature, is the
+            # other way round; this is the one with no two alike touching.
+            self.assertEqual((row[2], row[4]), ('Literature', 'History'))
+
+    def test_missing_packets_are_made_up_to_the_sets_count_and_no_further(self):
+        self.p2.delete()
+        loose = [self._tu('History') for _ in range(8)]
+        body = self._assign()
+        self.assertIn('Created 1 packet', body['message'])
+        self.assertIn('Placed 6', body['message'])
+        self.assertIn('2 left unpacketized', body['message'])
+        self.assertEqual(self.qset.packet_set.count(), 2)
+        self.assertEqual(self._packets_of(loose).count(None), 2)
+
+    def test_one_undo_takes_them_all_back_out(self):
+        loose = [self._tu('History'), self._tu('Science'), self._tu('Literature')]
+        self._assign()
+        self.assertNotIn(None, self._packets_of(loose))
+        self.client.post('/undo_packet_grid_change/', {'qset_id': self.qset.id})
+        self.assertEqual(self._packets_of(loose), [None, None, None])
+
+    def test_the_other_button_places_everything_whatever_the_rules(self):
+        for cat in ('History', 'Science', 'Literature'):
+            self._quota(cat, 1, 1)
+        loose = [self._tu('History') for _ in range(8)]
+        self.assertIn('6 left unpacketized', self._assign()['message'])
+        body = self._assign(mode='any')
+        self.assertTrue(body['success'])
+        self.assertNotIn(None, self._packets_of(loose))
+        self.assertEqual(self.qset.packet_set.count(), 3)    # overflow opened a packet
+
+    def test_the_grid_has_both_buttons(self):
+        html = self.client.get('/packet_grid/{0}/'.format(self.qset.id)).content.decode('utf-8')
+        self.assertIn('id="assign-unpacketized-btn"', html)
+        self.assertIn('id="assign-unpacketized-any-btn"', html)
+        self.assertIn('data-mode="any"', html)

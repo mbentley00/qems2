@@ -894,3 +894,233 @@ def auto_packetize(qset, num_packets, tossups_per_packet, bonuses_per_packet,
                         ', '.join(short[:5]) + ('...' if len(short) > 5 else '')))
 
     return report
+
+
+#########################################################################
+# Placing only what is unpacketized
+#
+# The packet grid's "Assign unpacketized to packets". Unlike auto_packetize
+# it moves nothing that is already placed: the packets are taken as they
+# stand, and each loose question goes only where the same rules allow it.
+#########################################################################
+
+def _packet_need(target, parts, qtype, quotas):
+    """How far this packet is below a minimum the question counts towards:
+    its top-level category's, its pool's, or a linked group's."""
+    min_key = 'min_tu' if qtype == 'tu' else 'min_bs'
+    need = target.group_need(parts, qtype, quotas)
+    keys = [parts[:1]] if parts else []
+    if parts and parts[0] in target.pool_of:
+        keys.append(target.pool_of[parts[0]])
+    for key in keys:
+        quota = quotas.get(key) or {}
+        if quota.get(min_key) is not None:
+            need = max(need, float(quota[min_key]) - target.counts(qtype).get(key, 0))
+    return need
+
+
+def _slots_owed(target, qtype, quotas):
+    """Regular slots this packet still owes to categories below their minimum.
+    A question nobody is short of may not take one of them, or the History
+    question written next week has nowhere to go."""
+    min_key = 'min_tu' if qtype == 'tu' else 'min_bs'
+    owed = 0
+    for key, quota in quotas.items():
+        if not key or not (len(key) == 1 or key[0] == POOL):
+            continue
+        minimum = quota.get(min_key)
+        if minimum is not None:
+            owed += max(0, int(float(minimum)) - target.counts(qtype).get(key, 0))
+    return owed
+
+
+def _order_rules(qset):
+    """{('tossup'|'bonus', id): [(kind, packets, this is the source, other key)]}
+    for the set's before/after/apart rules between questions."""
+    rules = {}
+    for c in qset.order_constraints.all():
+        src, dst = (c.source_type, c.source_id), (c.target_type, c.target_id)
+        rules.setdefault(src, []).append((c.kind, c.packets, True, dst))
+        rules.setdefault(dst, []).append((c.kind, c.packets, False, src))
+    return rules
+
+
+def _order_allows(rules, key, position, where):
+    """Whether the question `key` may sit in the packet at `position`, given
+    where the questions its rules name are (`where`: key -> position). A rule
+    about a question that is in no packet yet cannot be broken."""
+    for kind, packets, is_source, other in rules.get(key, ()):
+        there = where.get(other)
+        if there is None:
+            continue
+        a, b = (position, there) if is_source else (there, position)
+        if kind == QuestionOrderConstraint.BEFORE:
+            ok = a < b
+        elif kind == QuestionOrderConstraint.AFTER:
+            ok = a > b
+        else:
+            ok = abs(a - b) >= packets
+        if not ok:
+            return False
+    return True
+
+
+def _seat(open_numbers, items, tops, across, rnd):
+    """Give each new question one of a packet's open numbers, keeping it off
+    the category of the questions either side and, where that is free, off
+    the category of the other type's question at the same number.
+    `tops` ({number: top category}) is updated. -> [(number, question)]"""
+    remaining = list(items)
+    rnd.shuffle(remaining)
+    out = []
+    for number in open_numbers:
+        if not remaining:
+            break
+
+        def clash(item):
+            top = _top_of(item)
+            return ((top == tops.get(number - 1)) + (top == tops.get(number + 1))
+                    + 0.5 * (top == across.get(number)))
+        pick = min(remaining, key=clash)
+        remaining.remove(pick)
+        tops[number] = _top_of(pick)
+        out.append((number, pick[0]))
+    return out
+
+
+def place_unpacketized(qset, created_by, seed=None):
+    """Put unpacketized questions into the open regular slots of the set's
+    packets, obeying what auto_packetize obeys: the per-packet maximums at
+    every level, pools, linked groups, sub-category caps and "tossup and bonus
+    never from the same" rules -- counted against what each packet already
+    holds -- plus the set's before/after/apart rules between questions.
+
+    A packet's minimums come first: a question goes where its category is
+    still short, and a question no packet is short of may not take a slot some
+    other category is owed. What has no legal home stays unpacketized.
+
+    Missing packets are created up to the set's packet count, never past it.
+    Nothing already in a packet moves.
+
+    -> {'placed', 'prior' (undo states), 'left', 'created' (packets)}"""
+    rnd = random.Random(seed)
+    out = {'placed': 0, 'prior': [], 'left': 0, 'created': 0}
+    kinds = [('tu', 'tossup', Tossup, qset.tossups_per_packet or 20)]
+    if not qset.tossups_only:
+        kinds.append(('bs', 'bonus', Bonus, qset.bonuses_per_packet or 20))
+
+    loose = {}
+    for qtype, name, model, per in kinds:
+        loose[qtype] = [(q, get_path_parts(q.category)) for q in
+                        model.objects.filter(question_set=qset, packet=None)
+                        .select_related('category').order_by('id')]
+    if not any(loose.values()):
+        return out
+
+    def regular_packets():
+        return [p for p in sorted_packets(qset) if p.packet_name != EXTRAS_PACKET_NAME]
+
+    packets = regular_packets()
+    if len(packets) < (qset.num_packets or 0):
+        _ensure_packets(qset, qset.num_packets, created_by)
+        out['created'] = len(regular_packets()) - len(packets)
+        packets = regular_packets()
+    if not packets:
+        out['left'] = sum(len(v) for v in loose.values())
+        return out
+
+    quotas = build_quota_dict(qset)
+    targets = [PacketTarget(p, i) for i, p in enumerate(packets)]
+    pools = pool_map(quotas)
+    for t in targets:
+        t.pool_of = pools
+        t.different = rule_settings(quotas)
+        t.groups = group_settings(quotas)
+        t.child_caps = child_cap_settings(quotas)
+    by_packet = {t.packet.id: t for t in targets}
+
+    # The packets as they stand. A question numbered past the regular count
+    # is a tiebreaker, which the quotas do not count.
+    position = {p.id: i for i, p in enumerate(sorted_packets(qset))}
+    where = {}
+    tops = {qtype: {t.packet.id: {} for t in targets} for qtype, _, _, _ in kinds}
+    for qtype, name, model, per in kinds:
+        for q in (model.objects.filter(question_set=qset).exclude(packet=None)
+                  .select_related('category')):
+            if q.packet_id in position:
+                where[(name, q.id)] = position[q.packet_id]
+            target = by_packet.get(q.packet_id)
+            if target is None or (q.question_number or 0) > per:
+                continue
+            parts = get_path_parts(q.category)
+            target.take(q, parts, qtype)
+            if q.question_number:
+                tops[qtype][q.packet_id][q.question_number] = parts[0] if parts else ''
+
+    rules = _order_rules(qset)
+    changed = {}
+    for qtype, name, model, per in kinds:
+        new = {t.packet.id: [] for t in targets}
+
+        def legal(question, parts, target):
+            return (target.can_take(parts, qtype, per, quotas)
+                    and _order_allows(rules, (name, question.id), position[target.packet.id], where))
+
+        def give(question, parts, target):
+            target.take(question, parts, qtype)
+            new[target.packet.id].append((question, parts))
+            where[(name, question.id)] = position[target.packet.id]
+
+        # Categories a leaf at a time, so one subcategory does not arrive in a run.
+        by_top = {}
+        for question, parts in loose[qtype]:
+            by_top.setdefault(parts[:1], {}).setdefault(parts, []).append((question, parts))
+        ordered = []
+        for top in sorted(by_top, key=lambda t: -sum(len(v) for v in by_top[t].values())):
+            ordered += _interleave_groups([g for _, g in sorted(by_top[top].items())], rnd)
+
+        # First where a packet is short of the question's category...
+        waiting = []
+        for question, parts in ordered:
+            short = [(t, _packet_need(t, parts, qtype, quotas)) for t in targets
+                     if legal(question, parts, t)]
+            short = [(t, need) for t, need in short if need > 0]
+            if short:
+                short.sort(key=lambda x: (-x[1], len(x[0].regular(qtype)), rnd.random()))
+                give(question, parts, short[0][0])
+            else:
+                waiting.append((question, parts))
+        # ...then anywhere it is allowed that owes its free slots to nobody.
+        for question, parts in waiting:
+            free = [t for t in targets if legal(question, parts, t)
+                    and per - len(t.regular(qtype)) > _slots_owed(t, qtype, quotas)]
+            if not free:
+                continue
+            free.sort(key=lambda t: (
+                t.counts(qtype).get(parts[:1], 0) if parts else 0,
+                t.combined_count(parts[:1]) if parts else 0,
+                len(t.regular(qtype)),
+                t.counts(qtype).get(parts, 0),
+                rnd.random()))
+            give(question, parts, free[0])
+
+        moved = []
+        across = tops['tu'] if qtype == 'bs' else {}
+        for t in targets:
+            taken = tops[qtype][t.packet.id]
+            open_numbers = [n for n in range(1, per + 1) if n not in taken]
+            for number, question in _seat(open_numbers, new[t.packet.id], taken,
+                                          across.get(t.packet.id, {}), rnd):
+                out['prior'].append({'qtype': name, 'id': question.id,
+                                     'packet_id': None, 'number': None})
+                question.packet = t.packet
+                question.question_number = number
+                moved.append(question)
+        changed[model] = moved
+        out['placed'] += len(moved)
+        out['left'] += len(loose[qtype]) - len(moved)
+
+    for model, moved in changed.items():
+        if moved:
+            model.objects.bulk_update(moved, ['packet', 'question_number'], batch_size=200)
+    return out

@@ -2271,8 +2271,10 @@ class UnpacketizedAssignmentTests(TestCase):
 
     def test_assign_fills_empty_slot_then_new_packets(self):
         # 3 unpacketized tossups: 1 fills Packet 01 slot 2, 2 go to a new packet.
+        # This is the "ignoring rules" button; the default one stops at the
+        # set's packet count (see AssignWithinRulesTests).
         a = self._tu('aaa'); b = self._tu('bbb'); c = self._tu('ccc')
-        resp = self.client.post('/assign_unpacketized/', {'qset_id': self.qset.id})
+        resp = self.client.post('/assign_unpacketized/', {'qset_id': self.qset.id, 'mode': 'any'})
         self.assertTrue(json.loads(resp.content)['success'])
         a.refresh_from_db(); b.refresh_from_db(); c.refresh_from_db()
         # One of them filled Packet 01 slot 2.

@@ -26,17 +26,19 @@
 <div class="panel radius clearfix">
     Drag a question onto another cell to swap them, or onto an empty cell to move it.
     Drag to or from the unpacketized panel to place or unplace a question. Rows past the per-packet count are tiebreakers.
-    <span class="right">
-        <form method="post" action="/add_packet/{{ qset.id }}/" style="display:inline; margin:0;">
+    <div class="grid-toolbar">
+        <form method="post" action="/add_packet/{{ qset.id }}/">
             {% csrf_token %}
             <button type="submit" class="button small secondary" title="Add one more empty packet (doesn't change existing packets)"><i class="fa fa-plus"></i> Add a packet</button>
         </form>
+        <a href="/packet_template/{{ qset.id }}/" class="button small secondary">Packet template</a>
         <a href="/packet_grid_log/{{ qset.id }}/" class="button small secondary">Change log</a>
         <button type="button" id="undo-grid-change" class="button small">&#8630; Undo last change</button>
         <button type="button" id="reorder-packets-btn" class="button small secondary">Reorder packets</button>
-        <button type="button" id="assign-unpacketized-btn" class="button small success">Assign unpacketized to packets</button>
+        <button type="button" id="assign-unpacketized-btn" class="button small success assign-unpacketized" title="Place unpacketized questions where the distribution rules allow">Assign unpacketized to packets</button>
+        <button type="button" id="assign-unpacketized-any-btn" class="button small secondary assign-unpacketized" data-mode="any" title="Put every unpacketized question in a packet, whatever the distribution rules say">Assign all, ignoring rules</button>
         <a href="/packetize_set/{{ qset.id }}/" class="button small alert repacketize-link">Re-packetize</a>
-    </span>
+    </div>
 </div>
 
 <div id="reorder-packets-dialog" title="Reorder packets" style="display:none;">
@@ -72,7 +74,7 @@
             <div class="unp-list" id="unp-tu-list" data-qtype="tossup">
                 {% for q in unpacketized_tu %}
                 <span class="unp-item" data-qtype="tossup" data-qid="{{ q.id }}" data-search="{{ q.answer|lower }} {{ q.category|lower }}">
-                    <a href="{{ q.edit_url }}" class="unp-answer" target="_blank" rel="noopener">{{ q.answer }}</a>
+                    <a href="{{ q.edit_url }}" class="unp-answer" title="{{ q.answer }}" target="_blank" rel="noopener">{{ q.answer }}</a>
                     <span class="unp-category">{{ q.category }}</span>
                 </span>
                 {% empty %}
@@ -85,7 +87,7 @@
             <div class="unp-list" id="unp-bs-list" data-qtype="bonus">
                 {% for q in unpacketized_bs %}
                 <span class="unp-item" data-qtype="bonus" data-qid="{{ q.id }}" data-search="{{ q.answer|lower }} {{ q.category|lower }}">
-                    <a href="{{ q.edit_url }}" class="unp-answer" target="_blank" rel="noopener">{{ q.answer }}</a>
+                    <a href="{{ q.edit_url }}" class="unp-answer" title="{{ q.answer }}" target="_blank" rel="noopener">{{ q.answer }}</a>
                     <span class="unp-category">{{ q.category }}</span>
                 </span>
                 {% empty %}
@@ -135,7 +137,7 @@
             <tr>
                 <th class="num-col">#</th>
                 {% for packet in packets %}
-                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a></th>
+                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
                 {% endfor %}
             </tr>
         </thead>
@@ -144,14 +146,14 @@
             <tr class="{% if row.num > tossups_per_packet %}tiebreaker-row {% endif %}{% if row.spare %}spare-row{% endif %}">
                 {% if row.spare %}<td class="num-col" title="A spare row: place a question here to give a packet one more tossup than the rest">{% else %}<td class="num-col">{% endif %}{{ row.num }}{% if row.num > tossups_per_packet %} (TB){% endif %}</td>
                 {% for cell in row.cells %}
-                <td class="grid-cell{% if cell.empty %} grid-cell-empty{% endif %}" data-qtype="tossup" data-num="{{ row.num }}">
+                <td class="grid-cell{% if cell.empty %} grid-cell-empty{% endif %}" data-qtype="tossup" data-num="{{ row.num }}"{% if cell.plan %} data-plan="{{ cell.plan }}"{% endif %}>
                     {% if cell.id %}
                         <a href="{{ cell.edit_url }}" class="cell-answer" data-qid="{{ cell.id }}" target="_blank" rel="noopener">{% if cell.warnings %}<span class="cell-warn" title="{{ cell.warnings|join:'&#10;' }}">&#9888;</span>{% endif %}{{ cell.answer }}</a>
                         <div class="cell-category">{{ cell.category }}{% if cell.edited %}<span class="cell-tag tag-edited" title="Edited">E</span>{% endif %}{% if cell.proofread %}<span class="cell-tag tag-proofread" title="Proofread">P</span>{% endif %}</div>{% if cell.tags %}<div class="cell-ctags">{% for n in cell.tags %}<span class="cell-ctag">{{ n }}</span>{% endfor %}</div>{% endif %}
                         {% if not read_only %}<a href="#" class="swap-btn" title="Swap with a question from another packet">&#8644;</a><a href="#" class="unassign-btn" title="Remove from packet (unassign)">&#10005;</a>{% endif %}
                     {% elif not read_only %}
                         <a href="#" class="grid-add grid-fill" title="Find a question for this empty slot">+ place&hellip;</a>
-                        {% if cell.removed_category %}<div class="cell-removed-cat" title="Category of the question last removed from this slot">was: {{ cell.removed_category }}</div>{% endif %}
+                        {% if cell.plan %}<div class="cell-plan" title="Planned by the packet template">{{ cell.plan }}</div>{% elif cell.removed_category %}<div class="cell-removed-cat" title="Category of the question last removed from this slot">was: {{ cell.removed_category }}</div>{% endif %}
                     {% endif %}
                 </td>
                 {% endfor %}
@@ -168,7 +170,7 @@
             <tr>
                 <th class="num-col">#</th>
                 {% for packet in packets %}
-                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a></th>
+                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
                 {% endfor %}
             </tr>
         </thead>
@@ -177,14 +179,14 @@
             <tr class="{% if row.num > bonuses_per_packet %}tiebreaker-row {% endif %}{% if row.spare %}spare-row{% endif %}">
                 {% if row.spare %}<td class="num-col" title="A spare row: place a question here to give a packet one more bonus than the rest">{% else %}<td class="num-col">{% endif %}{{ row.num }}{% if row.num > bonuses_per_packet %} (TB){% endif %}</td>
                 {% for cell in row.cells %}
-                <td class="grid-cell{% if cell.empty %} grid-cell-empty{% endif %}" data-qtype="bonus" data-num="{{ row.num }}">
+                <td class="grid-cell{% if cell.empty %} grid-cell-empty{% endif %}" data-qtype="bonus" data-num="{{ row.num }}"{% if cell.plan %} data-plan="{{ cell.plan }}"{% endif %}>
                     {% if cell.id %}
                         <a href="{{ cell.edit_url }}" class="cell-answer" data-qid="{{ cell.id }}" target="_blank" rel="noopener">{% if cell.warnings %}<span class="cell-warn" title="{{ cell.warnings|join:'&#10;' }}">&#9888;</span>{% endif %}{{ cell.answer }}</a>
                         <div class="cell-category">{{ cell.category }}{% if cell.edited %}<span class="cell-tag tag-edited" title="Edited">E</span>{% endif %}{% if cell.proofread %}<span class="cell-tag tag-proofread" title="Proofread">P</span>{% endif %}</div>{% if cell.tags %}<div class="cell-ctags">{% for n in cell.tags %}<span class="cell-ctag">{{ n }}</span>{% endfor %}</div>{% endif %}
                         {% if not read_only %}<a href="#" class="swap-btn" title="Swap with a question from another packet">&#8644;</a><a href="#" class="unassign-btn" title="Remove from packet (unassign)">&#10005;</a>{% endif %}
                     {% elif not read_only %}
                         <a href="#" class="grid-add grid-fill" title="Find a question for this empty slot">+ place&hellip;</a>
-                        {% if cell.removed_category %}<div class="cell-removed-cat" title="Category of the question last removed from this slot">was: {{ cell.removed_category }}</div>{% endif %}
+                        {% if cell.plan %}<div class="cell-plan" title="Planned by the packet template">{{ cell.plan }}</div>{% elif cell.removed_category %}<div class="cell-removed-cat" title="Category of the question last removed from this slot">was: {{ cell.removed_category }}</div>{% endif %}
                     {% endif %}
                 </td>
                 {% endfor %}
@@ -352,6 +354,7 @@ html[data-theme="dark"] .cell-warn { color: #f08c8c; }
              font-size: 0.74em; background: var(--qx-elevate, #eef2f7); color: var(--qx-muted, #5d6270); }
 .grid-cell.drag-over { background-color: #d9edf7 !important; outline: 2px dashed #008CBA; }
 .grid-add { display: block; color: #bbb; font-weight: bold; text-align: center; padding: 2px 0; }
+.cell-plan { color: #6d28d9; font-size: 0.92em; text-align: center; padding: 1px 4px 3px; }
 .cell-removed-cat { color: #999; font-size: 0.92em; font-style: italic; text-align: center; padding: 1px 4px 3px; }
 .grid-cell-empty:hover { background-color: #eef7ee !important; }
 .grid-cell-empty:hover .grid-add { color: #43AC6A; }
@@ -384,19 +387,31 @@ html[data-theme="dark"] .cell-warn { color: #f08c8c; }
 .unp-help { font-size: 0.8em; color: #777; margin: 4px 0 8px; }
 .unp-section { margin-bottom: 10px; }
 .unp-section-title { font-weight: bold; font-size: 0.85em; margin-bottom: 4px; }
+/* Two rows of chips and no more; the rest scrolls. Every chip is one line of
+   answer over one of category, so a row is a known height (--unp-chip). */
 .unp-list {
-    display: flex; flex-wrap: wrap; gap: 6px;
-    max-height: 200px; overflow-y: auto;
+    --unp-chip: calc(2.5em + 8px);
+    display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start;
+    font-size: 0.8em; line-height: 1.3;
+    max-height: calc(2 * var(--unp-chip) + 6px + 14px); overflow-y: auto;
     padding: 6px; border: 1px solid #eee; background: #fff; border-radius: 3px;
 }
 .unp-item {
-    display: inline-flex; flex-direction: column;
+    display: inline-flex; flex-direction: column; justify-content: center;
+    box-sizing: border-box; height: var(--unp-chip);
     border: 1px solid #cdd9e5; background: #f1f6fb; border-radius: 3px;
-    padding: 3px 8px; font-size: 0.8em; cursor: move; max-width: 220px;
+    padding: 3px 8px; cursor: move; max-width: 220px;
 }
 .unp-item.ui-draggable-dragging { z-index: 200; }
-.unp-item .unp-answer { font-weight: bold; display: block; }
+.unp-item .unp-answer, .unp-item .unp-category {
+    display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.unp-item .unp-answer { font-weight: bold; }
 .unp-item .unp-category { color: #777; font-size: 0.9em; }
+.grid-toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.grid-toolbar form, .grid-toolbar .button, .grid-toolbar button { margin: 0; }
+.clear-packet-btn { margin-left: 4px; opacity: 0.45; }
+.clear-packet-btn:hover { opacity: 1; color: #c60f13; }
 .unp-item.filtered-out { display: none; }
 .unp-none { color: #999; font-size: 0.85em; }
 .unplaced-panel { background: #fff8e1; border: 1px solid #f0c36d; }
@@ -664,14 +679,28 @@ $(function() {
     });
 
     // Assign unpacketized questions into empty slots / new packets (non-destructive).
-    $('#assign-unpacketized-btn').on('click', function() {
+    $('.assign-unpacketized').on('click', function() {
         var $btn = $(this);
         $btn.prop('disabled', true);
-        $.post('/assign_unpacketized/', { qset_id: {{ qset.id }} }, function(response) {
+        $.post('/assign_unpacketized/', { qset_id: {{ qset.id }}, mode: $btn.data('mode') || '' }, function(response) {
             var json = $.parseJSON(response);
             alert(json.message || (json.success ? 'Done.' : 'Failed.'));
             if (json.success) { reloadGrid(); } else { $btn.prop('disabled', false); }
         }).fail(function() { $btn.prop('disabled', false); });
+    });
+
+    // Remove every question from one packet. The pool panel and a whole column
+    // change at once, so this one reloads.
+    $('.packet-grid').on('click', '.clear-packet-btn', function(e) {
+        e.preventDefault();
+        var name = $(this).data('packet-name');
+        if (!confirm('Remove all questions from ' + name + '? They go back to unpacketized. Undo last change puts them back.')) {
+            return;
+        }
+        $.post('/clear_packet/', { packet_id: $(this).data('packet-id') }, function(response) {
+            var json = $.parseJSON(response);
+            if (json.success) { reloadGrid(); } else { alert(json.message); }
+        });
     });
 
     // Remove a single question from its packet (back to the unpacketized pool).
@@ -687,7 +716,7 @@ $(function() {
             var json = $.parseJSON(response);
             if (json.success) {
                 addUnpChip($cell.data('qtype'), question);
-                refreshGrid();
+                emptyCellNow($cell);
             } else { alert(json.message); }
         });
     });
@@ -861,7 +890,7 @@ $(function() {
             .attr({'data-qtype': qtype, 'data-qid': cell.id})
             .attr('data-search', ((cell.answer || '') + ' ' + (cell.category || '')).toLowerCase())
             .append($('<a class="unp-answer" target="_blank" rel="noopener">')
-                .attr('href', cell.edit_url || '#').text(cell.answer || ''))
+                .attr({'href': cell.edit_url || '#', 'title': cell.answer || ''}).text(cell.answer || ''))
             .append($('<span class="unp-category">').text(cell.category || ''));
         $list.append($chip);
         $chip.draggable(unpDraggableOptions);
@@ -899,7 +928,7 @@ $(function() {
                 var json = $.parseJSON(response);
                 if (json.success) {
                     addUnpChip($src.data('qtype'), question);
-                    refreshGrid();
+                    emptyCellNow($src);
                 } else { alert(json.message); }
             });
         }
@@ -1093,6 +1122,10 @@ $(function() {
 
     function repaintCell($cell, data) {
         $cell.html(cellHtml(data));
+        // An emptied slot shows what the packet template plans for it again.
+        if (!data && !readOnly && $cell.attr('data-plan')) {
+            $cell.append($('<div class="cell-plan" title="Planned by the packet template">').text($cell.attr('data-plan')));
+        }
         $cell.toggleClass('grid-cell-empty', !data);
         // A cell that just gained a question needs to become draggable; one that
         // lost its question must stop being draggable, or you could drag a blank.
@@ -1132,8 +1165,32 @@ $(function() {
         return changed;
     }
 
+    // A grid that now needs fewer rows than the page has is not a reason to
+    // reload: the spare rows are simply empty. Taking the last question out of
+    // the bottom row used to reload the whole page for exactly that.
+    function keepRows(state) {
+        if (lastState && state && state.shape) {
+            state.shape.tossup_rows = Math.max(state.shape.tossup_rows, lastState.shape.tossup_rows);
+            state.shape.bonus_rows = Math.max(state.shape.bonus_rows, lastState.shape.bonus_rows);
+        }
+        return state;
+    }
+
+    // A question we just took out of its slot: empty the cell at once rather
+    // than waiting on a fresh copy of the whole grid, and tell the baseline so
+    // the next poll doesn't read our own change as somebody else's.
+    function emptyCellNow($cell) {
+        var qtype = $cell.data('qtype');
+        repaintCell($cell, null);
+        if (lastState !== null) {
+            delete lastState.cells[cellKey(qtype, packetIdForCell($cell), $cell.data('num'))];
+            lastState.shape[qtype === 'bonus' ? 'unpacketized_bonus' : 'unpacketized_tossup'] += 1;
+        }
+    }
+
     function applyState(state) {
         if (lastState === null) { lastState = state; return; }   // first poll is the baseline
+        keepRows(state);
         if (!sameShape(lastState.shape, state.shape)) {
             // Columns or rows differ — a reload is the only honest repaint.
             reloadGrid();
@@ -1152,6 +1209,7 @@ $(function() {
     function refreshGrid() {
         $.getJSON('/packet_grid_state/{{ qset.id }}/')
             .done(function(state) {
+                keepRows(state);
                 if (!state || !state.ok || lastState === null ||
                         !sameGridShape(lastState.shape, state.shape)) {
                     reloadGrid();

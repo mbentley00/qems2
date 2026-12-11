@@ -1111,6 +1111,7 @@
             <li><a href="/add_packets/{{ qset.id }}" class="button primary"><i class="fa fa-plus-circle"></i> Add Packets</a></li>
             <li><a href="/packetize_set/{{ qset.id }}" class="button primary"><i class="fa fa-magic"></i> Auto-Packetize</a></li>
             <li><a href="/packet_grid/{{ qset.id }}" class="button primary"><i class="fa fa-table"></i> Packet Grid</a></li>
+            <li><a href="/packet_template/{{ qset.id }}/" class="button primary"><i class="fa fa-file-arrow-up"></i> Packet Template</a></li>
             {% with packets|dictsort:"packet_name"|first as first_packet %}
             {% if first_packet %}
             <li><a href="/view_packet/{{ first_packet.id }}/" class="button primary"><i class="fa fa-file-lines"></i> Document View</a></li>

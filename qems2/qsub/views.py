@@ -36,6 +36,7 @@ from . import ai_review
 from . import answer_structure
 from . import category_mapper
 from . import distribution_lines
+from . import packet_template
 from .duplicate_checker import (find_duplicates, find_internal_issues,
                                 find_topic_repeats, find_answer_matches,
                                 build_answer_index, lookup_answer_matches,
@@ -9233,7 +9234,8 @@ def contributor(request, qset_id, writer_id):
 # Auto-packetization views
 #########################################################################
 
-from .packetizer import auto_packetize, build_quota_dict, get_path_parts, _order_within_packet
+from .packetizer import (auto_packetize, build_quota_dict, get_path_parts, _order_within_packet,
+                         place_unpacketized)
 from django.db import transaction
 from decimal import Decimal, InvalidOperation
 
@@ -9563,12 +9565,23 @@ def _tag_names_by_question(qset, for_output=False, with_groups=False):
     tags = CategoryTag.objects.filter(question_set=qset)
     if for_output:
         tags = tags.filter(show_in_output=True)
-    for tag in tags:
-        item = {'group': tag.group_name or '', 'name': tag.name} if with_groups else tag.name
-        for tid in tag.tossups.filter(question_set=qset).values_list('id', flat=True):
-            out.setdefault(('tossup', tid), []).append(item)
-        for bid in tag.bonuses.filter(question_set=qset).values_list('id', flat=True):
-            out.setdefault(('bonus', bid), []).append(item)
+    # Two queries for the whole set, over the link tables. Asking each tag for
+    # its questions in turn was two queries a tag: on a set with a thousand
+    # tags that was most of the time the packet grid took to answer.
+    tags = list(tags)
+    items = {tag.id: ({'group': tag.group_name or '', 'name': tag.name} if with_groups else tag.name)
+             for tag in tags}
+    rank = {tag.id: i for i, tag in enumerate(tags)}
+    for qtype, through, column in (('tossup', CategoryTag.tossups.through, 'tossup'),
+                                   ('bonus', CategoryTag.bonuses.through, 'bonus')):
+        # By the tag's set alone: a set's tags only ever sit on its own
+        # questions, and joining to the question table to say so again made
+        # this the slowest query on the page.
+        links = [link for link in through.objects.filter(categorytag__question_set=qset)
+                 .values_list('categorytag_id', column + '_id') if link[0] in items]
+        links.sort(key=lambda link: rank[link[0]])
+        for tag_id, qid in links:
+            out.setdefault((qtype, qid), []).append(items[tag_id])
     return out
 
 
@@ -9650,6 +9663,10 @@ def packet_grid(request, qset_id):
         qtype = 'tossup' if question_model is Tossup else 'bonus'
         vacancies = {(v.packet_id, v.question_number): v.category
                      for v in PacketSlotVacancy.objects.filter(question_set=qset, question_type=qtype)}
+        # What the set's packetization template plans for each slot, if it
+        # has one. Carried on filled cells too: the page keeps it for when
+        # the cell is emptied without a reload.
+        plans = packet_template.plan_labels(qset, qtype)
         cells_by_packet = {}
         unplaced = []  # questions that can't occupy a grid slot (see below)
         max_num = 0
@@ -9670,9 +9687,10 @@ def packet_grid(request, qset_id):
                 unplaced.append(cell)
                 continue
             max_num = max(max_num, number)
+            cell['plan'] = plans.get((question.packet_id, number), '')
             cells_by_packet.setdefault(question.packet_id, {})[number] = cell
         rows = []
-        last_real = max(max_num, target_rows)
+        last_real = max(max_num, target_rows, packet_template.max_number(qset, qtype))
         for number in range(1, last_real + spare_rows + 1):
             cells = []
             for p in packets:
@@ -9682,6 +9700,7 @@ def packet_grid(request, qset_id):
                 # the category of whatever was last removed from this slot.
                 cells.append(cell if cell is not None else
                              {'empty': True, 'packet_id': p.id,
+                              'plan': plans.get((p.id, number), ''),
                               'removed_category': vacancies.get((p.id, number), '')})
             rows.append({'num': number, 'cells': cells, 'spare': number > last_real})
         return rows, unplaced
@@ -9888,6 +9907,48 @@ def unassign_packet_question(request):
     return HttpResponse(json.dumps({'success': success, 'message': message}))
 
 
+@login_required
+def clear_packet(request):
+    """Take every question out of one packet, back to the unpacketized pool.
+    The packet stays, empty; one undo puts them all back."""
+    user = request.user.writer
+    if request.method != 'POST':
+        return HttpResponse(json.dumps({'success': False, 'message': 'Invalid request!'}))
+    try:
+        packet = Packet.objects.select_related('question_set').get(id=int(request.POST['packet_id']))
+    except (KeyError, ValueError, Packet.DoesNotExist):
+        return HttpResponse(json.dumps({'success': False, 'message': 'Packet not found!'}))
+    qset = packet.question_set
+    if not (qset.is_owner(user) or user in qset.editor.all()):
+        return HttpResponse(json.dumps(
+            {'success': False, 'message': 'You are not authorized to move questions in this set!'}))
+
+    prior, vacancies = [], {}
+    with transaction.atomic():
+        for qtype, model in (('tossup', Tossup), ('bonus', Bonus)):
+            for q in model.objects.filter(packet=packet).select_related('category'):
+                prior.append({'qtype': qtype, 'id': q.id, 'packet_id': packet.id,
+                              'number': q.question_number})
+                # What each slot held, for the empty cell's "was:" hint.
+                if q.question_number:
+                    vacancies[(q.question_number, qtype)] = str(q.category) if q.category_id else ''
+            model.objects.filter(packet=packet).update(packet=None, question_number=None)
+        if prior:
+            PacketSlotVacancy.objects.filter(packet=packet).delete()
+            PacketSlotVacancy.objects.bulk_create([
+                PacketSlotVacancy(question_set=qset, packet=packet, question_number=number,
+                                  question_type=qtype, category=category)
+                for (number, qtype), category in vacancies.items()])
+            _log_packet_grid_change(
+                qset, user, 'Removed all {0} question(s) from {1}'.format(len(prior), packet.packet_name),
+                prior)
+    if prior:
+        cache.clear()
+    return HttpResponse(json.dumps({
+        'success': True,
+        'message': 'Removed {0} question(s) from {1}.'.format(len(prior), packet.packet_name)}))
+
+
 def _create_packets_continuing(qset, count, existing, user):
     """Create `count` new packets, continuing the existing naming scheme
     ("Round 01" -> "Round 11"), and return them. Mirrors _ensure_packets."""
@@ -9939,9 +10000,16 @@ def add_packet(request, qset_id):
 
 @login_required
 def assign_unpacketized(request):
-    """Non-destructively place unpacketized questions: first into empty slots of
-    existing packets, then into newly created packets for any overflow. Does not
-    move questions that are already assigned."""
+    """Place unpacketized questions without moving any that are already placed.
+
+    By default the placing obeys the set's rules: its packetization template
+    if it has one, otherwise the quotas and distribution rules the packetizer
+    obeys (see packetizer.place_unpacketized). What has no legal home stays
+    unpacketized.
+
+    ``mode=any`` is the other button: every question goes into a packet
+    whatever the rules say -- the empty slots of the existing packets in
+    order, then new packets for the overflow."""
     user = request.user.writer
     message = ''
     success = False
@@ -9954,6 +10022,50 @@ def assign_unpacketized(request):
     if not (qset.is_owner(user) or user in qset.editor.all()):
         return HttpResponse(json.dumps(
             {'success': False, 'message': 'You are not authorized to packetize this set!'}))
+
+    # A set with a packetization template places by the template and nothing
+    # else: each question goes to an empty slot planned for its category, and
+    # one with no such slot waits. Filling the remaining holes in whatever
+    # order, or opening new packets for the overflow, would put the wrong
+    # category in a planned slot.
+    force = request.POST.get('mode') == 'any'
+    if not force and packet_template.has_template(qset):
+        result = packet_template.fill(qset)
+        if result['prior']:
+            _log_packet_grid_change(
+                qset, user,
+                'Assigned {0} unpacketized question(s) by the packet template'.format(result['placed']),
+                result['prior'])
+            cache.clear()
+        message = 'Placed {0} question(s) by the packet template.'.format(result['placed'])
+        if result['left']:
+            message += ' {0} left unpacketized: the template has no empty slot for their category.'.format(
+                result['left'])
+        return HttpResponse(json.dumps({'success': True, 'message': message}))
+
+    if not force:
+        with transaction.atomic():
+            result = place_unpacketized(qset, user)
+            if result['created']:
+                distribution_lines.derive(qset)
+        if result['prior']:
+            _log_packet_grid_change(
+                qset, user,
+                'Assigned {0} unpacketized question(s) within the distribution rules'.format(
+                    result['placed']),
+                result['prior'])
+        if result['prior'] or result['created']:
+            cache.clear()
+        if not result['placed'] and not result['left']:
+            message = 'No unpacketized questions to place.'
+        else:
+            message = 'Placed {0} question(s).'.format(result['placed'])
+            if result['created']:
+                message += ' Created {0} packet(s).'.format(result['created'])
+            if result['left']:
+                message += (' {0} left unpacketized: no packet can take them within the'
+                            ' distribution rules.').format(result['left'])
+        return HttpResponse(json.dumps({'success': True, 'message': message}))
 
     def natural_key(p):
         nums = re.findall(r'\d+', p.packet_name or '')
@@ -11049,9 +11161,12 @@ def packet_grid_state(request, qset_id):
             cells[key] = _grid_cell_payload(question, qtype, tag_names, warnings)
         unpacketized[qtype] = model.objects.filter(question_set=qset, packet=None).count()
 
-    tu_rows = max(max_num['tossup'], _per_packet_target(qset, 'tossup'))
+    # Laid out as the page lays it out, the template's rows included.
+    tu_rows = max(max_num['tossup'], _per_packet_target(qset, 'tossup'),
+                  packet_template.max_number(qset, 'tossup'))
     bs_rows = 0 if qset.tossups_only else max(max_num['bonus'],
-                                              _per_packet_target(qset, 'bonus'))
+                                              _per_packet_target(qset, 'bonus'),
+                                              packet_template.max_number(qset, 'bonus'))
     return JsonResponse({
         'ok': True,
         'cells': cells,

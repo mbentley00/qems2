@@ -9,6 +9,7 @@ from qems2.qsub import category_merge_views
 from qems2.qsub import full_export_views
 from qems2.qsub import mobile_writer_views as mwv
 from qems2.qsub import usage
+from qems2.qsub import packet_template_views
 
 import django
 
@@ -52,6 +53,9 @@ urlpatterns = [
     re_path(r'^move_packet_question/$', move_packet_question),
     re_path(r'^unassign_packet_question/$', unassign_packet_question),
     re_path(r'^assign_unpacketized/$', assign_unpacketized),
+    re_path(r'^clear_packet/$', clear_packet),
+    re_path(r'^packet_template/(?P<qset_id>[0-9]+)/$', packet_template_views.packet_template),
+    re_path(r'^packet_template_example/(?P<qset_id>[0-9]+)/(?P<fmt>xlsx|csv)/$', packet_template_views.packet_template_example),
     re_path(r'^set_packet_order/$', set_packet_order),
     re_path(r'^view_packet/(?P<packet_id>[0-9]+)/$', view_packet),
     re_path(r'^packet_revision/(?P<packet_id>[0-9]+)/$', packet_revision),
