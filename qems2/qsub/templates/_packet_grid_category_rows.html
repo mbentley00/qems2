@@ -1,0 +1,25 @@
+{% comment %}
+The packet grid's rows when it is laid out by category rather than by question
+number: one block of rows per top-level category, each packet's questions in
+that category listed down the block in sub-category order. A cell carries its
+question's real number (an empty one, the packet's first free number), so the
+grid's moving and swapping work on it unchanged.
+
+Include with `rows` and `qtype` ("tossup" or "bonus").
+{% endcomment %}
+{% for row in rows %}
+<tr class="cat-row{% if row.first %} cat-block-start{% endif %}" data-top="{{ row.top }}">
+    <td class="num-col cat-col">{% if row.first %}{{ row.label }}{% endif %}</td>
+    {% for cell in row.cells %}
+    <td class="grid-cell{% if cell.empty %} grid-cell-empty{% endif %}{% if cell.tb %} cat-tiebreaker{% endif %}" data-qtype="{{ qtype }}" data-num="{{ cell.num }}">
+        {% if cell.id %}
+            <a href="{{ cell.edit_url }}" class="cell-answer" data-qid="{{ cell.id }}" target="_blank" rel="noopener">{% if cell.warnings %}<span class="cell-warn" title="{{ cell.warnings|join:'&#10;' }}">&#9888;</span>{% endif %}{{ cell.answer }}</a>
+            <div class="cell-category">{{ cell.category }}{% if cell.edited %}<span class="cell-tag tag-edited" title="Edited">E</span>{% endif %}{% if cell.proofread %}<span class="cell-tag tag-proofread" title="Proofread">P</span>{% endif %}<span class="cell-num" title="Question number in the packet">#{{ cell.num }}{% if cell.tb %} TB{% endif %}</span></div>{% if cell.tags %}<div class="cell-ctags">{% for n in cell.tags %}<span class="cell-ctag">{{ n }}</span>{% endfor %}</div>{% endif %}
+            {% if not read_only %}<a href="#" class="swap-btn" title="Swap with a question from another packet">&#8644;</a><a href="#" class="unassign-btn" title="Remove from packet (unassign)">&#10005;</a>{% endif %}
+        {% elif not read_only %}
+            <a href="#" class="grid-add grid-fill" title="Find a question for this packet">+ place&hellip;</a>
+        {% endif %}
+    </td>
+    {% endfor %}
+</tr>
+{% endfor %}

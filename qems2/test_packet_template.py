@@ -540,3 +540,120 @@ class AssignWithinRulesTests(TestCase):
         self.assertIn('id="assign-unpacketized-btn"', html)
         self.assertIn('id="assign-unpacketized-any-btn"', html)
         self.assertIn('data-mode="any"', html)
+
+
+class GridByCategoryTests(TestCase):
+    """The packet grid's other layout: a block of rows per top-level category,
+    each packet's questions listed down it in sub-category order."""
+
+    def setUp(self):
+        self.ou = User.objects.create_user('gbc_owner', password='pw', email='gbc@t.com')
+        self.owner = Writer.objects.get(user=self.ou)
+        self.dist = Distribution.objects.create(name='By Category Dist')
+        self.e = {key: DistributionEntry.objects.create(distribution=self.dist, category=key[0], subcategory=key[1])
+                  for key in (('Literature', 'American'), ('Literature', 'British'), ('History', ''))}
+        self.qset = QuestionSet.objects.create(
+            name='By Category Set', date=timezone.now(), host='h', address='', owner=self.owner,
+            num_packets=2, distribution=self.dist, tossups_per_packet=3, bonuses_per_packet=3)
+        self.owner.question_set_editor.add(self.qset)
+        self.p1 = Packet.objects.create(question_set=self.qset, packet_name='Packet 01', created_by=self.owner)
+        self.p2 = Packet.objects.create(question_set=self.qset, packet_name='Packet 02', created_by=self.owner)
+        self.client.login(username='gbc_owner', password='pw')
+        # Packet 01 reads British, American, History; Packet 02 History, American.
+        self.british = self._tu(('Literature', 'British'), self.p1, 1)
+        self.american1 = self._tu(('Literature', 'American'), self.p1, 2)
+        self.history1 = self._tu(('History', ''), self.p1, 3)
+        self.history2 = self._tu(('History', ''), self.p2, 1)
+        self.american2 = self._tu(('Literature', 'American'), self.p2, 2)
+
+    def _tu(self, key, packet=None, number=None):
+        return Tossup.objects.create(
+            author=self.owner, question_set=self.qset, tossup_text='t', tossup_answer='_a_',
+            category=self.e[key] if key else None, packet=packet, question_number=number,
+            created_date=datetime.now(), last_changed_date=datetime.now())
+
+    def _rows(self):
+        resp = self.client.get('/packet_grid/{0}/?view=category'.format(self.qset.id))
+        self.assertTrue(resp.context['by_category'])
+        return resp, [(row['label'], row['first'],
+                       [(c.get('id'), c.get('num')) for c in row['cells']])
+                      for row in resp.context['tossup_rows']]
+
+    def test_rows_are_categories_and_subcategories_line_up_across_packets(self):
+        resp, rows = self._rows()
+        self.assertEqual(rows, [
+            ('History', True, [(self.history1.id, 3), (self.history2.id, 1)]),
+            ('Literature', True, [(self.american1.id, 2), (self.american2.id, 2)]),
+            # Packet 02 has no second Literature: an empty cell, carrying the
+            # packet's first free number for whatever is placed there.
+            ('Literature', False, [(self.british.id, 1), (None, 3)]),
+        ])
+        html = resp.content.decode('utf-8')
+        self.assertIn('data-top="Literature"', html)
+        self.assertIn('id="grid-view-category" class="grid-view is-active"', html)
+        self.assertIn('#2</span>', html)
+
+    def test_tiebreakers_and_uncategorized_questions_are_shown(self):
+        tiebreaker = self._tu(('History', ''), self.p2, 4)
+        loose_cat = self._tu(None, self.p2, 3)
+        resp, rows = self._rows()
+        self.assertEqual(rows[0], ('History', True, [(self.history1.id, 3), (self.history2.id, 1)]))
+        self.assertEqual(rows[1], ('History', False, [(None, 4), (tiebreaker.id, 4)]))
+        self.assertEqual(rows[-1], ('No category', True, [(None, 4), (loose_cat.id, 3)]))
+        cells = {c.get('id'): c for row in resp.context['tossup_rows'] for c in row['cells']}
+        self.assertTrue(cells[tiebreaker.id]['tb'])
+        self.assertFalse(cells[self.history2.id]['tb'])
+
+    def test_the_numbered_grid_is_unchanged(self):
+        resp = self.client.get('/packet_grid/{0}/'.format(self.qset.id))
+        self.assertFalse(resp.context['by_category'])
+        self.assertEqual([row['num'] for row in resp.context['tossup_rows']], [1, 2, 3, 4])
+        html = resp.content.decode('utf-8')
+        self.assertIn('id="grid-view-number" class="grid-view is-active"', html)
+        self.assertNotIn('data-top=', html)
+
+    def test_swapping_between_packets_from_a_cells_number(self):
+        # What the page sends when Packet 01's British is dropped on Packet
+        # 02's American: the two trade packets and numbers.
+        body = json.loads(self.client.post('/move_packet_question/', {
+            'question_type': 'tossup', 'question_id': self.british.id,
+            'target_packet_id': self.p2.id, 'target_number': 2}).content)
+        self.assertTrue(body['success'])
+        _, rows = self._rows()
+        # Packet 01 now holds both American tossups, in number order.
+        self.assertEqual(rows[1], ('Literature', True, [(self.american2.id, 1), (self.british.id, 2)]))
+        self.assertEqual(rows[2], ('Literature', False, [(self.american1.id, 2), (None, 3)]))
+
+    def test_an_empty_cell_offers_that_categorys_unpacketized_questions(self):
+        lit = self._tu(('Literature', 'British'))
+        self._tu(('History', ''))
+        nothing = self._tu(None)
+        ids = lambda **extra: [c['id'] for c in json.loads(self.client.get('/swap_candidates/', dict(
+            {'question_type': 'tossup', 'qset_id': self.qset.id}, **extra)).content)['candidates']]
+        self.assertEqual(ids(top='Literature'), [lit.id])
+        self.assertEqual(ids(top=''), [nothing.id])
+        self.assertEqual(len(ids()), 3)
+
+    def test_a_reader_sees_the_layout_without_the_controls(self):
+        ru = User.objects.create_user('gbc_writer', password='pw', email='gbcw@t.com')
+        self.qset.writer.add(Writer.objects.get(user=ru))
+        self.client.logout()
+        self.client.login(username='gbc_writer', password='pw')
+        html = self.client.get('/packet_grid/{0}/?view=category'.format(self.qset.id)).content.decode('utf-8')
+        tables = ''.join(chunk.split('</table>')[0] for chunk in html.split('<table class="packet-grid"')[1:])
+        self.assertIn('data-top="Literature"', tables)
+        self.assertNotIn('swap-btn', tables)
+        self.assertNotIn('grid-fill', tables)
+
+    def test_the_extras_packet_is_left_out_of_this_layout(self):
+        extras = Packet.objects.create(question_set=self.qset, packet_name='Extras', created_by=self.owner)
+        for n in range(1, 6):
+            self._tu(('History', ''), extras, n)
+        resp, rows = self._rows()
+        self.assertEqual([p.packet_name for p in resp.context['packets']], ['Packet 01', 'Packet 02'])
+        self.assertEqual([r for r in rows if r[0] == 'History'],
+                         [('History', True, [(self.history1.id, 3), (self.history2.id, 1)])])
+        self.assertNotIn('reorder-packets-btn"', resp.content.decode('utf-8').split('<script>')[0])
+        # The numbered grid still has it.
+        numbered = self.client.get('/packet_grid/{0}/'.format(self.qset.id))
+        self.assertIn('Extras', [p.packet_name for p in numbered.context['packets']])

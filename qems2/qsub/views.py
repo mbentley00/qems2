@@ -9641,6 +9641,14 @@ def packet_grid(request, qset_id):
     # Natural order (Round 2 before Round 10), extras last, honoring any
     # user-set custom order (Packet.sort_order).
     packets = sorted_packets(qset)
+    # By category, the Extras packet is left out. It is a holding pen that can
+    # have several times a real packet's share of a category, and every block
+    # of rows is as tall as its fullest column: with Extras in, each category
+    # trailed rows that were blank for every packet but that one. Its
+    # questions are still offered by the swap and place dialogs.
+    by_category = request.GET.get('view') == 'category'
+    if by_category:
+        packets = [p for p in packets if p.packet_name != EXTRAS_PACKET_NAME]
 
     packet_name_by_id = {p.id: p.packet_name for p in packets}
 
@@ -9705,15 +9713,72 @@ def packet_grid(request, qset_id):
             rows.append({'num': number, 'cells': cells, 'spare': number > last_real})
         return rows, unplaced
 
-    tossup_rows, unplaced_tu = build_rows(
-        Tossup, lambda t: _grid_answer_preview(t.tossup_answer), '/edit_tossup/',
-        target_rows=tu_per_packet)
-    bonus_rows, unplaced_bs = build_rows(
-        Bonus, lambda b: ' / '.join(filter(None, [
-            _grid_answer_preview(b.part1_answer, 20),
-            _grid_answer_preview(b.part2_answer, 20),
-            _grid_answer_preview(b.part3_answer, 20)])), '/edit_bonus/',
-        target_rows=bs_per_packet)
+    def build_category_rows(question_model, per_packet):
+        """The grid laid out by category instead of by number: a block of rows
+        for each top-level category, and down each packet's column in that
+        block its questions in sub-category order -- so the American
+        Literature tossup sits on the same line in every packet, wherever it
+        falls in the packet's reading order.
+
+        A cell keeps its question's real number, and an empty cell carries
+        the packet's first free number, which is what lets the page move and
+        swap from this view with the ordinary calls. The order within a
+        packet is not this view's to show, or to change."""
+        qtype = 'tossup' if question_model is Tossup else 'bonus'
+        by_top = {}
+        taken = {p.id: set() for p in packets}
+        unplaced = []
+        for question in (question_model.objects.filter(question_set=qset, packet__in=packets)
+                         .select_related('category', 'packet').order_by('question_number', 'id')):
+            number = question.question_number or 0
+            cell = _grid_cell_payload(question, qtype, tag_names, warnings)
+            if number <= 0 or number in taken[question.packet_id]:
+                cell['packet_name'] = packet_name_by_id.get(question.packet_id, '')
+                cell['reason'] = ('has no question number' if number <= 0
+                                  else 'duplicates #{0} in this packet'.format(number))
+                unplaced.append(cell)
+                continue
+            taken[question.packet_id].add(number)
+            cell['num'] = number
+            cell['tb'] = number > per_packet
+            parts = get_path_parts(question.category)
+            top = parts[0] if parts else ''
+            by_top.setdefault(top, {}).setdefault(question.packet_id, []).append(
+                (' - '.join(parts[1:]).lower(), number, cell))
+        free = {}
+        for p in packets:
+            n = 1
+            while n in taken[p.id]:
+                n += 1
+            free[p.id] = n
+        rows = []
+        for top in sorted(by_top, key=lambda t: (t == '', t.lower())):
+            columns = by_top[top]
+            for column in columns.values():
+                column.sort(key=lambda item: item[:2])
+            for i in range(max(len(column) for column in columns.values())):
+                cells = []
+                for p in packets:
+                    column = columns.get(p.id, [])
+                    cells.append(column[i][2] if i < len(column) else
+                                 {'empty': True, 'packet_id': p.id, 'num': free[p.id]})
+                rows.append({'top': top, 'label': top or 'No category', 'first': i == 0, 'cells': cells})
+        return rows, unplaced
+
+    if by_category:
+        tossup_rows, unplaced_tu = build_category_rows(Tossup, tu_per_packet)
+        bonus_rows, unplaced_bs = (([], []) if qset.tossups_only
+                                   else build_category_rows(Bonus, bs_per_packet))
+    else:
+        tossup_rows, unplaced_tu = build_rows(
+            Tossup, lambda t: _grid_answer_preview(t.tossup_answer), '/edit_tossup/',
+            target_rows=tu_per_packet)
+        bonus_rows, unplaced_bs = build_rows(
+            Bonus, lambda b: ' / '.join(filter(None, [
+                _grid_answer_preview(b.part1_answer, 20),
+                _grid_answer_preview(b.part2_answer, 20),
+                _grid_answer_preview(b.part3_answer, 20)])), '/edit_bonus/',
+            target_rows=bs_per_packet)
 
     def build_unpacketized(question_model, preview_func):
         items = []
@@ -9758,6 +9823,7 @@ def packet_grid(request, qset_id):
                               # as they stand break -- a hand move is checked
                               # here, not only the packetizer's own placing.
                               'rule_problems': distribution_lines.rule_problems(qset),
+                              'by_category': by_category,
                               'read_only': read_only})
 
 def _log_packet_grid_change(qset, changer, description, prior_states):
@@ -11053,8 +11119,14 @@ def swap_candidates(request):
         else:
             # Default to the unpacketized pool — the questions you'd most want
             # to drop into an empty slot.
-            candidates = (model.objects.filter(question_set=qset, packet=None)
-                          .select_related('category', 'packet').order_by('id')[:200])
+            candidates = model.objects.filter(question_set=qset, packet=None)
+            # From the grid's by-category view: the slot is in one top-level
+            # category's block, so offer that category's questions.
+            if 'top' in request.GET:
+                top = request.GET['top']
+                candidates = (candidates.filter(category__category=top) if top
+                              else candidates.filter(category=None))
+            candidates = candidates.select_related('category', 'packet').order_by('id')[:200]
             source_label = 'unpacketized'
     elif search:
         candidates = _swap_search_candidates(model, qset, question_type, search,

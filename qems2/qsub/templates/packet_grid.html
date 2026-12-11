@@ -19,6 +19,11 @@
     <li class="current"><a href="/packet_grid/{{ qset.id }}/">Packet Grid</a></li>
 </ul>
 
+<div class="grid-view-switch" role="tablist" aria-label="How the grid is laid out">
+    <a href="/packet_grid/{{ qset.id }}/" id="grid-view-number" class="grid-view{% if not by_category %} is-active{% endif %}" role="tab" aria-selected="{% if by_category %}false{% else %}true{% endif %}">By question number</a>
+    <a href="/packet_grid/{{ qset.id }}/?view=category" id="grid-view-category" class="grid-view{% if by_category %} is-active{% endif %}" role="tab" aria-selected="{% if by_category %}true{% else %}false{% endif %}">By category</a>
+</div>
+
 {% comment %} Shown briefly when the live refresh pulls in someone else's change. {% endcomment %}
 <div id="grid-live-note" style="display:none;"></div>
 
@@ -34,7 +39,7 @@
         <a href="/packet_template/{{ qset.id }}/" class="button small secondary">Packet template</a>
         <a href="/packet_grid_log/{{ qset.id }}/" class="button small secondary">Change log</a>
         <button type="button" id="undo-grid-change" class="button small">&#8630; Undo last change</button>
-        <button type="button" id="reorder-packets-btn" class="button small secondary">Reorder packets</button>
+        {% if not by_category %}<button type="button" id="reorder-packets-btn" class="button small secondary">Reorder packets</button>{% endif %}
         <button type="button" id="assign-unpacketized-btn" class="button small success assign-unpacketized" title="Place unpacketized questions where the distribution rules allow">Assign unpacketized to packets</button>
         <button type="button" id="assign-unpacketized-any-btn" class="button small secondary assign-unpacketized" data-mode="any" title="Put every unpacketized question in a packet, whatever the distribution rules say">Assign all, ignoring rules</button>
         <a href="/packetize_set/{{ qset.id }}/" class="button small alert repacketize-link">Re-packetize</a>
@@ -135,13 +140,14 @@
     <table class="packet-grid" data-qtype="tossup">
         <thead>
             <tr>
-                <th class="num-col">#</th>
+                <th class="num-col{% if by_category %} cat-col{% endif %}">{% if by_category %}Category{% else %}#{% endif %}</th>
                 {% for packet in packets %}
                 <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="randomize-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Randomize the order of this packet's questions"><i class="fa fa-shuffle"></i></a> <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
                 {% endfor %}
             </tr>
         </thead>
         <tbody>
+            {% if by_category %}{% include "_packet_grid_category_rows.html" with rows=tossup_rows qtype="tossup" %}{% else %}
             {% for row in tossup_rows %}
             <tr class="{% if row.num > tossups_per_packet %}tiebreaker-row {% endif %}{% if row.spare %}spare-row{% endif %}">
                 {% if row.spare %}<td class="num-col" title="A spare row: place a question here to give a packet one more tossup than the rest">{% else %}<td class="num-col">{% endif %}{{ row.num }}{% if row.num > tossups_per_packet %} (TB){% endif %}</td>
@@ -159,6 +165,7 @@
                 {% endfor %}
             </tr>
             {% endfor %}
+            {% endif %}
         </tbody>
     </table>
 </div>
@@ -168,13 +175,14 @@
     <table class="packet-grid" data-qtype="bonus">
         <thead>
             <tr>
-                <th class="num-col">#</th>
+                <th class="num-col{% if by_category %} cat-col{% endif %}">{% if by_category %}Category{% else %}#{% endif %}</th>
                 {% for packet in packets %}
                 <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="randomize-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Randomize the order of this packet's questions"><i class="fa fa-shuffle"></i></a> <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
                 {% endfor %}
             </tr>
         </thead>
         <tbody>
+            {% if by_category %}{% include "_packet_grid_category_rows.html" with rows=bonus_rows qtype="bonus" %}{% else %}
             {% for row in bonus_rows %}
             <tr class="{% if row.num > bonuses_per_packet %}tiebreaker-row {% endif %}{% if row.spare %}spare-row{% endif %}">
                 {% if row.spare %}<td class="num-col" title="A spare row: place a question here to give a packet one more bonus than the rest">{% else %}<td class="num-col">{% endif %}{{ row.num }}{% if row.num > bonuses_per_packet %} (TB){% endif %}</td>
@@ -192,6 +200,7 @@
                 {% endfor %}
             </tr>
             {% endfor %}
+            {% endif %}
         </tbody>
     </table>
 </div>
@@ -410,6 +419,23 @@ html[data-theme="dark"] .cell-warn { color: #f08c8c; }
 .unp-item .unp-category { color: #777; font-size: 0.9em; }
 .grid-toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .grid-toolbar form, .grid-toolbar .button, .grid-toolbar button { margin: 0; }
+.grid-view-switch { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 14px; border-radius: 12px;
+    background: #eeeef3; }
+body.app-authed a.grid-view, .grid-view { padding: 7px 16px; border-radius: 9px; font-size: 0.9rem; font-weight: 600;
+    color: var(--qx-muted, #8a8f9c); }
+body.app-authed a.grid-view:hover { color: var(--qx-ink, #20232e); }
+body.app-authed a.grid-view.is-active, .grid-view.is-active { background: var(--qx-card, #fff);
+    color: var(--qx-ink, #20232e); box-shadow: 0 1px 2px rgba(20, 20, 40, .12); }
+html[data-theme="dark"] .grid-view-switch { background: var(--qx-elevate); }
+.packet-grid th.cat-col, .packet-grid td.cat-col { min-width: 130px; max-width: 170px; text-align: left;
+    font-weight: 600; white-space: normal; overflow-wrap: break-word; vertical-align: top; }
+/* An empty cell here is a gap in a category, not an open question number;
+   the offer to fill it waits for the pointer. */
+.packet-grid .cat-row .grid-fill { opacity: 0; }
+.packet-grid .cat-row .grid-cell:hover .grid-fill, .packet-grid .cat-row .grid-fill:focus { opacity: 1; }
+.packet-grid tr.cat-block-start > td { border-top: 2px solid #c9c9d6; }
+.cell-num { margin-left: 6px; color: #999; font-size: 0.9em; }
+.cat-tiebreaker .cell-num { color: #b3560b; }
 .clear-packet-btn, .randomize-packet-btn { margin-left: 4px; opacity: 0.45; }
 .clear-packet-btn:hover { opacity: 1; color: #c60f13; }
 .randomize-packet-btn:hover { opacity: 1; }
@@ -426,6 +452,10 @@ html[data-theme="dark"] .cell-warn { color: #f08c8c; }
 <script>
 $(function() {
     var readOnly = {% if read_only %}true{% else %}false{% endif %};
+    // Laid out by category: a question's row depends on what it is, so a
+    // change can't be repainted cell by cell the way the numbered grid is --
+    // every change reloads (the scroll position is kept).
+    var byCategory = {% if by_category %}true{% else %}false{% endif %};
 
     // Preserve each grid's horizontal scroll across reloads (e.g. after a swap or
     // move), which would otherwise jump back to the far left.
@@ -816,7 +846,13 @@ $(function() {
 
     $('.grid-cell').droppable({
         accept: function(draggable) {
-            return $(draggable).data('qtype') === $(this).data('qtype') && draggable[0] !== this;
+            if ($(draggable).data('qtype') !== $(this).data('qtype') || draggable[0] === this) { return false; }
+            // By category there is no order to change: a question can go to
+            // another packet, or trade places with one there, and that is all.
+            if (byCategory && $(draggable).hasClass('grid-cell') && $(draggable).index() === $(this).index()) {
+                return false;
+            }
+            return true;
         },
         over: function() { $(this).addClass('drag-over'); },
         out: function() { $(this).removeClass('drag-over'); },
@@ -974,7 +1010,7 @@ $(function() {
         var $list = $('#swap-candidates');
         $list.html('<em>Loading...</em>');
         var params = fill
-            ? { question_type: swapSource.qtype, qset_id: {{ qset.id }}, q: query }
+            ? { question_type: swapSource.qtype, qset_id: {{ qset.id }}, q: query, top: swapSource.top }
             : { question_type: swapSource.qtype, question_id: swapSource.qid,
                 scope: $('input[name="swap-scope"]:checked').val(), q: query };
         var seq = ++swapReqSeq;
@@ -1063,7 +1099,9 @@ $(function() {
             qtype: $cell.data('qtype'),
             pid: packetIdForCell($cell),
             num: $cell.data('num'),
-            packetName: packetNameForCell($cell)
+            packetName: packetNameForCell($cell),
+            // By category, the empty cell sits in one category's block.
+            top: byCategory ? $cell.closest('tr').attr('data-top') : undefined
         };
         $('#swap-search').val('');
         $swapDialog.dialog('open');
@@ -1195,6 +1233,7 @@ $(function() {
     // than waiting on a fresh copy of the whole grid, and tell the baseline so
     // the next poll doesn't read our own change as somebody else's.
     function emptyCellNow($cell) {
+        if (byCategory) { reloadGrid(); return; }
         var qtype = $cell.data('qtype');
         repaintCell($cell, null);
         if (lastState !== null) {
@@ -1205,6 +1244,13 @@ $(function() {
 
     function applyState(state) {
         if (lastState === null) { lastState = state; return; }   // first poll is the baseline
+        if (byCategory) {
+            if (JSON.stringify(lastState.cells) !== JSON.stringify(state.cells) ||
+                    JSON.stringify(lastState.shape.packets) !== JSON.stringify(state.shape.packets)) {
+                reloadGrid();
+            }
+            return;
+        }
         keepRows(state);
         if (!sameShape(lastState.shape, state.shape)) {
             // Columns or rows differ — a reload is the only honest repaint.
@@ -1222,6 +1268,7 @@ $(function() {
     // put; only a change to the grid's shape (a new row or packet) still needs a
     // reload, and that one keeps the scroll via reloadGrid().
     function refreshGrid() {
+        if (byCategory) { reloadGrid(); return; }
         $.getJSON('/packet_grid_state/{{ qset.id }}/')
             .done(function(state) {
                 keepRows(state);
