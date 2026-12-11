@@ -137,7 +137,7 @@
             <tr>
                 <th class="num-col">#</th>
                 {% for packet in packets %}
-                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
+                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="randomize-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Randomize the order of this packet's questions"><i class="fa fa-shuffle"></i></a> <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
                 {% endfor %}
             </tr>
         </thead>
@@ -170,7 +170,7 @@
             <tr>
                 <th class="num-col">#</th>
                 {% for packet in packets %}
-                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
+                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="randomize-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Randomize the order of this packet's questions"><i class="fa fa-shuffle"></i></a> <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
                 {% endfor %}
             </tr>
         </thead>
@@ -410,8 +410,9 @@ html[data-theme="dark"] .cell-warn { color: #f08c8c; }
 .unp-item .unp-category { color: #777; font-size: 0.9em; }
 .grid-toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .grid-toolbar form, .grid-toolbar .button, .grid-toolbar button { margin: 0; }
-.clear-packet-btn { margin-left: 4px; opacity: 0.45; }
+.clear-packet-btn, .randomize-packet-btn { margin-left: 4px; opacity: 0.45; }
 .clear-packet-btn:hover { opacity: 1; color: #c60f13; }
+.randomize-packet-btn:hover { opacity: 1; }
 .unp-item.filtered-out { display: none; }
 .unp-none { color: #999; font-size: 0.85em; }
 .unplaced-panel { background: #fff8e1; border: 1px solid #f0c36d; }
@@ -687,6 +688,20 @@ $(function() {
             alert(json.message || (json.success ? 'Done.' : 'Failed.'));
             if (json.success) { reloadGrid(); } else { $btn.prop('disabled', false); }
         }).fail(function() { $btn.prop('disabled', false); });
+    });
+
+    // Put one packet's questions in a new random order. Nothing leaves the
+    // packet, so the changed cells are repainted where they are.
+    $('.packet-grid').on('click', '.randomize-packet-btn', function(e) {
+        e.preventDefault();
+        var name = $(this).data('packet-name');
+        if (!confirm('Randomize the order of the questions in ' + name + '? Undo last change puts the old order back.')) {
+            return;
+        }
+        $.post('/randomize_packet/', { packet_id: $(this).data('packet-id') }, function(response) {
+            var json = $.parseJSON(response);
+            if (json.success) { refreshGrid(); } else { alert(json.message); }
+        });
     });
 
     // Remove every question from one packet. The pool panel and a whole column

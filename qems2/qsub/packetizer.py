@@ -1124,3 +1124,112 @@ def place_unpacketized(qset, created_by, seed=None):
         if moved:
             model.objects.bulk_update(moved, ['packet', 'question_number'], batch_size=200)
     return out
+
+
+def _split_evenly(items, rnd):
+    """Two halves with each top-level category divided between them as evenly
+    as it goes: four Literature are two and two, three are two and one, and
+    the odd ones are shared out so the halves stay the same size."""
+    groups = {}
+    for item in items:
+        groups.setdefault(_top_of(item), []).append(item)
+    order = sorted(groups)
+    rnd.shuffle(order)
+    halves = ([], [])
+    for top in order:
+        group = groups[top]
+        rnd.shuffle(group)
+        k = len(group) // 2
+        halves[0].extend(group[:k])
+        halves[1].extend(group[k:2 * k])
+        if len(group) % 2:
+            if len(halves[0]) != len(halves[1]):
+                side = 0 if len(halves[0]) < len(halves[1]) else 1
+            else:
+                side = rnd.randrange(2)
+            halves[side].append(group[-1])
+    return halves
+
+
+def _balanced_order(items, numbers, rnd, same_number=None, next_number=None):
+    """A random order for one type's questions in a packet.
+
+    Each top-level category is spread evenly over the two halves, and over
+    the quarters within them. Inside a quarter the order is the one, of those
+    tried, that least often puts a category next to itself as the packet is
+    read: after the question before it, or -- for bonuses, given the tossups'
+    categories by number -- after the tossup with its own number
+    (`same_number`, the one that matters most) or before the tossup that
+    follows (`next_number`).
+
+    `numbers` are the question numbers the order will be given, in order."""
+    import itertools
+    first, second = _split_evenly(items, rnd)
+    quarters = [q for half in (first, second) for q in _split_evenly(half, rnd)]
+    same_number = same_number or {}
+    next_number = next_number or {}
+    out = []
+    for quarter in quarters:
+        if not quarter:
+            continue
+        if len(quarter) <= 6:
+            tries = [list(p) for p in itertools.permutations(quarter)]
+            rnd.shuffle(tries)
+        else:
+            tries = [rnd.sample(quarter, len(quarter)) for _ in range(400)]
+
+        def cost(order):
+            total = 0
+            before = _top_of(out[-1]) if out else None
+            for offset, item in enumerate(order):
+                top = _top_of(item)
+                number = numbers[len(out) + offset]
+                total += 4 * (top == same_number.get(number))
+                total += 2 * (top == next_number.get(number))
+                # Between two bonuses a tossup is read, so their own
+                # sequence counts for less than the tossups around them.
+                total += (1 if same_number else 2) * (top == before)
+                before = top
+            return total
+        out.extend(min(tries, key=cost))
+    return out
+
+
+def shuffle_packet(packet, tossups_per_packet, bonuses_per_packet, seed=None):
+    """Put one packet's questions in a new random order that follows the usual
+    rules for a packet: each top-level category balanced across the two halves
+    (and the quarters), no category following itself where that can be helped,
+    and above all a bonus kept off the category of the tossup it follows.
+
+    Only the order changes. The questions stay in this packet and keep the
+    numbers the packet was already using between them, so an empty slot stays
+    empty; tiebreakers (numbered past the regular count) are left where they
+    are, as are questions with no number.
+
+    -> undo states for the questions that moved."""
+    rnd = random.Random(seed)
+    prior = []
+    tossup_tops = {}
+    for qtype, model, per in (('tossup', Tossup, tossups_per_packet),
+                              ('bonus', Bonus, bonuses_per_packet)):
+        questions = [q for q in model.objects.filter(packet=packet).select_related('category')
+                     if q.question_number and q.question_number <= per]
+        numbers = sorted(q.question_number for q in questions)
+        items = [(q, get_path_parts(q.category)) for q in questions]
+        if qtype == 'tossup':
+            ordered = _balanced_order(items, numbers, rnd)
+            tossup_tops = {n: _top_of(item) for n, item in zip(numbers, ordered)}
+        else:
+            ordered = _balanced_order(
+                items, numbers, rnd, same_number=tossup_tops,
+                next_number={n - 1: top for n, top in tossup_tops.items()})
+        moved = []
+        for number, (question, parts) in zip(numbers, ordered):
+            if question.question_number != number:
+                prior.append({'qtype': qtype, 'id': question.id, 'packet_id': packet.id,
+                              'number': question.question_number})
+                question.question_number = number
+                moved.append(question)
+        if moved:
+            model.objects.bulk_update(moved, ['question_number'], batch_size=200)
+    return prior

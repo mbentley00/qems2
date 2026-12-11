@@ -9235,7 +9235,7 @@ def contributor(request, qset_id, writer_id):
 #########################################################################
 
 from .packetizer import (auto_packetize, build_quota_dict, get_path_parts, _order_within_packet,
-                         place_unpacketized)
+                         place_unpacketized, shuffle_packet)
 from django.db import transaction
 from decimal import Decimal, InvalidOperation
 
@@ -9905,6 +9905,33 @@ def unassign_packet_question(request):
         except (Tossup.DoesNotExist, Bonus.DoesNotExist):
             message = 'Question not found!'
     return HttpResponse(json.dumps({'success': success, 'message': message}))
+
+
+@login_required
+def randomize_packet(request):
+    """Put one packet's questions in a new random order (see
+    packetizer.shuffle_packet). One undo puts the old order back."""
+    user = request.user.writer
+    if request.method != 'POST':
+        return HttpResponse(json.dumps({'success': False, 'message': 'Invalid request!'}))
+    try:
+        packet = Packet.objects.select_related('question_set').get(id=int(request.POST['packet_id']))
+    except (KeyError, ValueError, Packet.DoesNotExist):
+        return HttpResponse(json.dumps({'success': False, 'message': 'Packet not found!'}))
+    qset = packet.question_set
+    if not (qset.is_owner(user) or user in qset.editor.all()):
+        return HttpResponse(json.dumps(
+            {'success': False, 'message': 'You are not authorized to move questions in this set!'}))
+    with transaction.atomic():
+        prior = shuffle_packet(packet, _per_packet_target(qset, 'tossup'),
+                               _per_packet_target(qset, 'bonus'))
+        if prior:
+            _log_packet_grid_change(
+                qset, user, 'Randomized the order of {0}'.format(packet.packet_name), prior)
+    if prior:
+        cache.clear()
+    return HttpResponse(json.dumps({
+        'success': True, 'message': 'Randomized the order of {0}.'.format(packet.packet_name)}))
 
 
 @login_required

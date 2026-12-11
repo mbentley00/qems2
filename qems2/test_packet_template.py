@@ -450,6 +450,91 @@ class AssignWithinRulesTests(TestCase):
         self.assertNotIn(None, self._packets_of(loose))
         self.assertEqual(self.qset.packet_set.count(), 3)    # overflow opened a packet
 
+    # --- Randomizing the order within a packet -----------------------------
+
+    CATS = ('History', 'Science', 'Literature')
+
+    def _full_packet(self):
+        """Packet 01 with 12 tossups and 12 bonuses, four of each category,
+        written a category at a time; plus a tiebreaker tossup at 13."""
+        self.qset.tossups_per_packet = self.qset.bonuses_per_packet = 12
+        self.qset.save()
+        n = 0
+        for cat in self.CATS:
+            for _ in range(4):
+                n += 1
+                self._tu(cat, self.p1, n)
+                Bonus.objects.create(
+                    author=self.owner, question_set=self.qset, leadin='l',
+                    part1_text='p', part1_answer='_a_', part2_text='p', part2_answer='_a_',
+                    part3_text='p', part3_answer='_a_', category=self.e[cat],
+                    packet=self.p1, question_number=n,
+                    created_date=datetime.now(), last_changed_date=datetime.now())
+        return self._tu('History', self.p1, 13)
+
+    def _row(self, model):
+        return {q.question_number: q.category.category
+                for q in model.objects.filter(packet=self.p1).select_related('category')}
+
+    def test_randomizing_spreads_categories_and_keeps_bonuses_off_their_tossup(self):
+        from qems2.qsub.packetizer import shuffle_packet
+        tiebreaker = self._full_packet()
+        before = set(Tossup.objects.filter(packet=self.p1).values_list('id', flat=True))
+        orders, clashes = set(), 0
+        for seed in range(12):
+            shuffle_packet(self.p1, 12, 12, seed=seed)
+            tossups, bonuses = self._row(Tossup), self._row(Bonus)
+            self.assertEqual(sorted(tossups), list(range(1, 14)))
+            self.assertEqual(sorted(bonuses), list(range(1, 13)))
+            for row in (tossups, bonuses):
+                regular = [row[n] for n in range(1, 13)]
+                for cat in self.CATS:      # two in each half, one in each quarter
+                    self.assertEqual(regular[:6].count(cat), 2, regular)
+                    self.assertEqual(regular[:3].count(cat), 1, regular)
+            regular = [tossups[n] for n in range(1, 13)]
+            self.assertFalse(any(a == b for a, b in zip(regular, regular[1:])), regular)
+            clashes += sum(1 for n in range(1, 13) if tossups[n] == bonuses[n])
+            orders.add(tuple(tossups[n] for n in range(1, 13)))
+        self.assertGreater(len(orders), 6)           # it does shuffle
+        self.assertEqual(clashes, 0)                 # no bonus on its tossup's category
+        self.assertEqual(set(Tossup.objects.filter(packet=self.p1).values_list('id', flat=True)), before)
+        tiebreaker.refresh_from_db()
+        self.assertEqual(tiebreaker.question_number, 13)
+
+    def test_randomizing_leaves_empty_slots_empty_and_other_packets_alone(self):
+        from qems2.qsub.packetizer import shuffle_packet
+        for n, cat in ((1, 'History'), (2, 'Science'), (5, 'Literature')):
+            self._tu(cat, self.p1, n)
+        elsewhere = self._tu('History', self.p2, 2)
+        for seed in range(5):
+            shuffle_packet(self.p1, 20, 20, seed=seed)
+            self.assertEqual(sorted(self._row(Tossup)), [1, 2, 5])
+        elsewhere.refresh_from_db()
+        self.assertEqual((elsewhere.packet_id, elsewhere.question_number), (self.p2.id, 2))
+
+    def test_the_grid_randomizes_a_packet_and_one_undo_restores_it(self):
+        self._full_packet()
+        order = lambda: list(Tossup.objects.filter(packet=self.p1).order_by('question_number')
+                             .values_list('id', flat=True))
+        before = order()
+        body = json.loads(self.client.post('/randomize_packet/', {'packet_id': self.p1.id}).content)
+        self.assertTrue(body['success'])
+        self.assertNotEqual(order(), before)
+        self.client.post('/undo_packet_grid_change/', {'qset_id': self.qset.id})
+        self.assertEqual(order(), before)
+        html = self.client.get('/packet_grid/{0}/'.format(self.qset.id)).content.decode('utf-8')
+        self.assertIn('randomize-packet-btn', html)
+
+    def test_only_editors_can_randomize_a_packet(self):
+        self._full_packet()
+        User.objects.create_user('awr_writer', password='pw', email='awrw@t.com')
+        self.client.logout()
+        self.client.login(username='awr_writer', password='pw')
+        body = json.loads(self.client.post('/randomize_packet/', {'packet_id': self.p1.id}).content)
+        self.assertFalse(body['success'])
+        self.assertEqual(self._row(Tossup)[1], 'History')
+        self.assertEqual(self._row(Tossup)[12], 'Literature')
+
     def test_the_grid_has_both_buttons(self):
         html = self.client.get('/packet_grid/{0}/'.format(self.qset.id)).content.decode('utf-8')
         self.assertIn('id="assign-unpacketized-btn"', html)

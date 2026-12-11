@@ -54,6 +54,7 @@ urlpatterns = [
     re_path(r'^unassign_packet_question/$', unassign_packet_question),
     re_path(r'^assign_unpacketized/$', assign_unpacketized),
     re_path(r'^clear_packet/$', clear_packet),
+    re_path(r'^randomize_packet/$', randomize_packet),
     re_path(r'^packet_template/(?P<qset_id>[0-9]+)/$', packet_template_views.packet_template),
     re_path(r'^packet_template_example/(?P<qset_id>[0-9]+)/(?P<fmt>xlsx|csv)/$', packet_template_views.packet_template_example),
     re_path(r'^set_packet_order/$', set_packet_order),
