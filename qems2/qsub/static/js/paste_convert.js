@@ -1388,9 +1388,43 @@ $(function () {
         copy: copyToClipboard
     };
 
+    // The question head has ONE Discord button: the first click copies with
+    // spoilers and says so, and a second click while it is still saying so
+    // copies without. Once the message clears the button starts over.
+    function wireTwoStepDiscord($btn, spoilerFn, plainFn, argsFn) {
+        var label = $btn.text(), armed = false, timer = null;
+        function show(ok, plain) {
+            clearTimeout(timer);
+            armed = ok && !plain;
+            $btn.text(!ok ? 'Copy failed'
+                : plain ? 'Copied without spoilers'
+                : 'Copied with spoilers, click again to copy without spoilers');
+            timer = setTimeout(function () { armed = false; $btn.text(label); }, armed ? 6000 : 2000);
+        }
+        $btn.on('click', function (e) {
+            e.preventDefault();
+            var plain = armed;
+            var text = (plain ? plainFn : spoilerFn).apply(null, argsFn());
+            function fallback() {
+                var $temp = $('<textarea>').val(text).appendTo('body').select();
+                var ok = false;
+                try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+                $temp.remove();
+                show(ok, plain);
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(function () { show(true, plain); }, fallback);
+            } else {
+                fallback();
+            }
+        });
+    }
+
     // Wire up "Copy for Discord" buttons
     var $copyTossupBtn = $('#copy-for-discord-tossup');
-    if ($copyTossupBtn.length) {
+    if ($copyTossupBtn.is('[data-discord-two-step]')) {
+        wireTwoStepDiscord($copyTossupBtn, formatTossupForDiscord, formatTossupForDiscordPlain, domTossupArgs);
+    } else if ($copyTossupBtn.length) {
         $copyTossupBtn.on('click', function (e) {
             e.preventDefault();
             var formatted = formatTossupForDiscord.apply(null, domTossupArgs());
@@ -1399,7 +1433,9 @@ $(function () {
     }
 
     var $copyBonusBtn = $('#copy-for-discord-bonus');
-    if ($copyBonusBtn.length) {
+    if ($copyBonusBtn.is('[data-discord-two-step]')) {
+        wireTwoStepDiscord($copyBonusBtn, formatBonusForDiscord, formatBonusForDiscordPlain, domBonusArgs);
+    } else if ($copyBonusBtn.length) {
         $copyBonusBtn.on('click', function (e) {
             e.preventDefault();
             var formatted = formatBonusForDiscord.apply(null, domBonusArgs());

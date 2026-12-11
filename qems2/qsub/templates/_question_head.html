@@ -42,12 +42,10 @@ the page's `form`: someone who may only look at the question gets it read.
     {% if form %}{% if qtype == "tossup" or question_type == "ACF-style bonus" %}
         {% if qtype == "tossup" %}
         <a href="#" id="copy-full-tossup" class="qhead-btn" title="Copy the full tossup to the clipboard (formatted)">Copy</a>
-        <a href="#" id="copy-for-discord-plain-tossup" class="qhead-btn" title="Copy for Discord (standard, no spoiler tags)">Discord</a>
-        <a href="#" id="copy-for-discord-tossup" class="qhead-btn" title="Copy for Discord with the answer hidden behind spoiler tags">Spoiler</a>
+        <a href="#" id="copy-for-discord-tossup" class="qhead-btn" data-discord-two-step title="Copy for Discord with spoiler tags; click again to copy without them">Discord</a>
         {% else %}
         <a href="#" id="copy-full-bonus" class="qhead-btn" title="Copy the full bonus to the clipboard (formatted)">Copy</a>
-        <a href="#" id="copy-for-discord-plain-bonus" class="qhead-btn" title="Copy for Discord (standard, no spoiler tags)">Discord</a>
-        <a href="#" id="copy-for-discord-bonus" class="qhead-btn" title="Copy for Discord with the answers hidden behind spoiler tags">Spoiler</a>
+        <a href="#" id="copy-for-discord-bonus" class="qhead-btn" data-discord-two-step title="Copy for Discord with spoiler tags; click again to copy without them">Discord</a>
         {% endif %}
     {% endif %}{% endif %}
     <a href="#" class="qhead-btn ec-open" title="Show or hide the comments column">Comments{% if thread_data.count %} <span class="qhead-count">{{ thread_data.count }}</span>{% endif %}</a>
