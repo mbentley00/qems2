@@ -2556,6 +2556,10 @@ body.app-authed .dup-warning-list a, body.app-authed .dup-warning-list a:visited
 body.app-authed .dup-warning a.dup-warning-close { position: absolute; top: 6px; right: 12px; color: inherit;
     font-size: 1.3rem; line-height: 1; text-decoration: none; opacity: .8; }
 body.app-authed .dup-warning a.dup-warning-close:hover { opacity: 1; }
+/* Repeat lists stop at five until .dup-more (_dup_more.html) is clicked. */
+.dup-capped > li:nth-child(n+6) { display: none; }
+.dup-more { display: inline-block; margin-top: 4px; font-size: .85rem; }
+body.app-authed .dup-warning a.dup-more, body.app-authed .dup-warning a.dup-more:visited { color: inherit; text-decoration: underline; }
 
 html[data-theme="dark"] .qhead-pill { background: #2e2447; color: #cbb5f5; }
 html[data-theme="dark"] .qhead-pill-muted,

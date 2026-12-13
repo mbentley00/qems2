@@ -2,7 +2,7 @@
 <div class="alert-box warning radius dup-warning" data-alert>
     <a href="#" onclick="this.closest('.alert-box').style.display='none'; return false;" class="dup-warning-close" title="Dismiss" aria-label="Dismiss">&times;</a>
     <strong class="dup-warning-head">Possible duplicate{{ dup_matches|length|pluralize }}</strong>
-    <ul class="dup-warning-list">
+    <ul class="dup-warning-list dup-capped">
     {% autoescape off %}
     {% for m in dup_matches %}
         <li>
@@ -13,5 +13,6 @@
     {% endfor %}
     {% endautoescape %}
     </ul>
+    {% include "_dup_more.html" with total=dup_matches|length %}
 </div>
 {% endif %}

@@ -1,0 +1,8 @@
+{% comment %}
+The expander under a capped repeat list (ul.dup-capped; base.css hides its items
+past the fifth). Goes directly after the <ul>. Context: total = items in it.
+The handler is inline because one caller's markup arrives by AJAX.
+{% endcomment %}
+{% if total > 5 %}
+<a href="#" class="dup-more" role="button" aria-expanded="false" onclick="var open = !this.previousElementSibling.classList.toggle('dup-capped'); this.setAttribute('aria-expanded', open); this.textContent = open ? 'Show fewer' : 'Show {{ total|add:"-5" }} more'; return false;">Show {{ total|add:"-5" }} more</a>
+{% endif %}

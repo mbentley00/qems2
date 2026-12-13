@@ -25,7 +25,7 @@ writer's own text back at them.
     {% if dups or repeats %}
     <div class="tq-check-block">
         <span class="tq-checks-head">Repeat check</span>
-        <ul class="tq-check-list">
+        <ul class="tq-check-list dup-capped">
             {% for m in repeats %}
             <li class="tq-sev-warning">
                 Same answer as <strong>{{ m.label }}</strong> in this batch &mdash;
@@ -45,6 +45,7 @@ writer's own text back at them.
             </li>
             {% endfor %}
         </ul>
+        {% with nd=dups|length nr=repeats|length %}{% include "_dup_more.html" with total=nd|add:nr %}{% endwith %}
     </div>
     {% endif %}
 </div>

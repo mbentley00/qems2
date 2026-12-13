@@ -32,7 +32,7 @@ Reload without ?new=1 and it's gone — the sidebar panel is the ongoing view.
     {% if new_checks.dup_matches %}
     <div class="nq-section">
         <div class="nq-section-title">Repeat check &mdash; this answer also appears on {{ new_checks.dup_matches|length }} other question{{ new_checks.dup_matches|length|pluralize }}</div>
-        <ul class="nq-list">
+        <ul class="nq-list dup-capped">
             {% autoescape off %}
             {% for m in new_checks.dup_matches %}
             <li class="nq-sev-warning">
@@ -47,6 +47,7 @@ Reload without ?new=1 and it's gone — the sidebar panel is the ongoing view.
             {% endfor %}
             {% endautoescape %}
         </ul>
+        {% include "_dup_more.html" with total=new_checks.dup_matches|length %}
     </div>
     {% endif %}
 </div>
