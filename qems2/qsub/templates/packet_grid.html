@@ -67,6 +67,9 @@
         <strong>Unpacketized</strong>
         <span class="unp-counts">(<span id="unp-tu-count">{{ unassigned_tu }}</span> tossups, <span id="unp-bs-count">{{ unassigned_bs }}</span> bonuses)</span>
         <span class="right">
+            <select id="unp-category-filter" aria-label="Filter unpacketized by category" autocomplete="off">
+                <option value="">All categories</option>
+            </select>
             <input type="text" id="unp-filter" placeholder="Filter unpacketized&hellip;" style="margin-bottom:0; display:inline-block; width:240px;">
             <button type="button" id="unp-toggle" class="button tiny secondary" style="margin-bottom:0;">Hide</button>
         </span>
@@ -440,6 +443,8 @@ html[data-theme="dark"] .grid-view-switch { background: var(--qx-elevate); }
 .clear-packet-btn:hover { opacity: 1; color: #c60f13; }
 .randomize-packet-btn:hover { opacity: 1; }
 .unp-item.filtered-out { display: none; }
+#unp-category-filter { display: inline-block; width: 260px; max-width: 100%; margin-bottom: 0;
+    padding-right: 28px; text-overflow: ellipsis; }
 .unp-none { color: #999; font-size: 0.85em; }
 .unplaced-panel { background: #fff8e1; border: 1px solid #f0c36d; }
 .unplaced-item { padding: 4px 0; border-top: 1px solid #f2e3bf; font-size: 0.85em; }
@@ -686,14 +691,85 @@ $(function() {
         $('.unp-tu-shown').text($('#unp-tu-list .unp-item').not('.filtered-out').length);
         $('.unp-bs-shown').text($('#unp-bs-list .unp-item').not('.filtered-out').length);
     }
-    $('#unp-filter').on('input', function() {
-        var q = $(this).val().trim().toLowerCase();
+    function unpCategory(item) {
+        return $(item).find('.unp-category').text().trim();
+    }
+
+    // The category menu is read off the chips, so it offers only what is in the
+    // pool. Every level above a chip's category is offered too: "Science" takes
+    // in "Science - Physics". Values are "in:" + path, or "none".
+    var UNP_CATEGORY_KEY = 'packetGridUnpCategory:{{ qset.id }}';
+    function rebuildUnpCategories(chosen) {
+        var counts = {};
+        var uncategorized = 0;
+        $('.unp-item').each(function() {
+            var category = unpCategory(this);
+            if (!category) { uncategorized += 1; return; }
+            var parts = category.split(' - ');
+            for (var i = 1; i <= parts.length; i++) {
+                var path = parts.slice(0, i).join(' - ');
+                counts['in:' + path] = (counts['in:' + path] || 0) + 1;
+            }
+        });
+        // Placing the last question of the chosen category leaves it chosen.
+        if (chosen && chosen !== 'none' && !counts[chosen]) { counts[chosen] = 0; }
+
+        var $select = $('#unp-category-filter');
+        $select.children().slice(1).remove();
+        Object.keys(counts).map(function(value) {
+            return {value: value, parts: value.slice(3).split(' - ')};
+        }).sort(function(a, b) {
+            // Level by level, so a category is followed by its own sub-categories.
+            for (var i = 0; i < Math.min(a.parts.length, b.parts.length); i++) {
+                var order = a.parts[i].localeCompare(b.parts[i]);
+                if (order) { return order; }
+            }
+            return a.parts.length - b.parts.length;
+        }).forEach(function(entry) {
+            var depth = entry.parts.length - 1;
+            $select.append($('<option>').val(entry.value).text(
+                new Array(depth * 3 + 1).join('\u00a0') + entry.parts[depth] +
+                ' (' + counts[entry.value] + ')'));
+        });
+        if (uncategorized || chosen === 'none') {
+            $select.append($('<option>').val('none').text('No category (' + uncategorized + ')'));
+        }
+        $select.val(chosen || '');
+    }
+
+    function applyUnpFilters() {
+        var q = $('#unp-filter').val().trim().toLowerCase();
+        var chosen = $('#unp-category-filter').val() || '';
+        var path = chosen.slice(3);
         $('.unp-item').each(function() {
             var hit = !q || ($(this).data('search') + '').indexOf(q) !== -1;
+            if (hit && chosen) {
+                var category = unpCategory(this);
+                hit = chosen === 'none' ? !category
+                    : category === path || category.indexOf(path + ' - ') === 0;
+            }
             $(this).toggleClass('filtered-out', !hit);
         });
         updateUnpShownCounts();
+    }
+    $('#unp-filter').on('input', applyUnpFilters);
+    $('#unp-category-filter').on('change', function() {
+        try { sessionStorage.setItem(UNP_CATEGORY_KEY, $(this).val()); } catch (e) {}
+        applyUnpFilters();
     });
+
+    // The grid reloads itself after some moves; the chosen category survives
+    // that, unless the pool has none of it left.
+    (function () {
+        var saved = '';
+        try { saved = sessionStorage.getItem(UNP_CATEGORY_KEY) || ''; } catch (e) {}
+        rebuildUnpCategories('');
+        if (saved && $('#unp-category-filter option').filter(function() { return this.value === saved; }).length) {
+            $('#unp-category-filter').val(saved);
+        }
+        applyUnpFilters();
+    })();
+
     $('#unp-toggle').on('click', function() {
         var $body = $('#unp-body');
         $body.slideToggle(120);
@@ -924,7 +1000,8 @@ $(function() {
         });
         $('#unpacketized-panel').toggleClass(
             'unpacketized-empty', !$('.unp-item').length);
-        updateUnpShownCounts();
+        rebuildUnpCategories($('#unp-category-filter').val());
+        applyUnpFilters();
     }
 
     function removeUnpChip(qtype, qid) {

@@ -56,7 +56,7 @@ page that looked stale.
         <table class="tablesorter table-striped table-hover" id="category-tossup-table">
             <thead>
                 <tr>
-                    {% for col in table_columns %}<th>{{ col.label }}</th>{% endfor %}
+                    {% for col in table_columns %}<th class="qtable-col-{{ col.key }}">{{ col.label }}</th>{% endfor %}
                 </tr>
             </thead>
             <tbody>
@@ -75,7 +75,7 @@ page that looked stale.
         <table class="tablesorter table-striped table-hover" id="category-bonus-table">
             <thead>
                 <tr>
-                    {% for col in table_columns %}<th>{{ col.label }}</th>{% endfor %}
+                    {% for col in table_columns %}<th class="qtable-col-{{ col.key }}">{{ col.label }}</th>{% endfor %}
                 </tr>
             </thead>
             <tbody>

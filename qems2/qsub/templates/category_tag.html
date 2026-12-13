@@ -34,7 +34,7 @@ defines them.
     <h2 class="ctag-h">Tossups <span class="oc-count">{{ tossups|length }}</span></h2>
     {% if tossups %}
     <table class="tablesorter table-striped table-hover" id="tag-tossup-table">
-        <thead><tr>{% for col in table_columns %}<th>{{ col.label }}</th>{% endfor %}</tr></thead>
+        <thead><tr>{% for col in table_columns %}<th class="qtable-col-{{ col.key }}">{{ col.label }}</th>{% endfor %}</tr></thead>
         <tbody>
         {% autoescape off %}
         {% for tossup in tossups %}
@@ -50,7 +50,7 @@ defines them.
     <h2 class="ctag-h">Bonuses <span class="oc-count">{{ bonuses|length }}</span></h2>
     {% if bonuses %}
     <table class="tablesorter table-striped table-hover" id="tag-bonus-table">
-        <thead><tr>{% for col in table_columns %}<th>{{ col.label }}</th>{% endfor %}</tr></thead>
+        <thead><tr>{% for col in table_columns %}<th class="qtable-col-{{ col.key }}">{{ col.label }}</th>{% endfor %}</tr></thead>
         <tbody>
         {% autoescape off %}
         {% for bonus in bonuses %}

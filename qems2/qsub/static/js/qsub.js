@@ -34,8 +34,26 @@ $(function () {
     // at init, but tables inside an inactive tab (display:none, e.g. Recent
     // Comments) measure as content-sized and then never expand to fill the
     // page when the tab is shown. Without it, tables follow their CSS width.
-    $('table.tablesorter').tablesorter({
-        widthFixed:false
+    //
+    // Our timestamps read "06-11-26 20:54 PM". No browser parses a 24-hour time
+    // with a PM on it, so the sorter took every afternoon for the same moment.
+    // Hand it the digits in year-first order instead.
+    function sortText(cell) {
+        var text = $.trim(cell.textContent);
+        var stamp = /^(\d\d)-(\d\d)-(\d\d) (\d\d):(\d\d)( [AP]M)?$/i.exec(text);
+        return stamp ? stamp[3] + stamp[1] + stamp[2] + stamp[4] + stamp[5] : text;
+    }
+    // The sorter guesses a column's type from its first filled cell, so an
+    // answer that happens to look like a number or a date made the whole column
+    // sort as one. The question tables' worded columns say what they are.
+    var WORDED = ['author', 'preview', 'answer', 'category', 'tags', 'packet', 'comments']
+        .map(function(key) { return '.qtable-col-' + key; }).join(',');
+    $('table.tablesorter').each(function() {
+        var headers = {};
+        $(this).find('thead th').each(function(i) {
+            if ($(this).is(WORDED)) { headers[i] = {sorter: 'text'}; }
+        });
+        $(this).tablesorter({widthFixed: false, textExtraction: sortText, headers: headers});
     });
 
     // Make columns of some tables the same width
