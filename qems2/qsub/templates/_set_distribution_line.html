@@ -9,6 +9,7 @@ the placeholder __I__.
             <span class="sd-grip" title="Drag to reorder" aria-hidden="true">&#10303;</span>
             <button type="button" class="sd-toggle" aria-expanded="false" aria-label="Open {{ line.name|default:'this category' }}">&#9656;</button>
             <input type="hidden" class="sd-line-order" name="line-{{ i }}-order" value="{{ i }}">
+            <input type="hidden" class="sd-tie-bonus" name="line-{{ i }}-tie_takes_bonus" value="{% if line.tie_takes_bonus %}1{% endif %}">
         </div>
         <div class="sd-name-cell">
             <input type="text" class="sd-line-name" name="line-{{ i }}-name" value="{{ line.name|default:'' }}" placeholder="Category name" aria-label="Category name">

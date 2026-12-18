@@ -76,6 +76,7 @@ def _lines_from_db(qset):
             'items': _rows_for_display(line),
             'groups_differ': line.groups_differ,
             'child_max': line.child_max or '', 'links_auto': line.links_auto,
+            'tie_takes_bonus': line.tie_takes_bonus,
             'obj': line,
         })
     for row, link in zip(out, dl.top_links(qset, [r['obj'] for r in out])):
@@ -203,10 +204,12 @@ def _lines_from_post(post, tops=(), paths=()):
                'tb_tu': post.get(key + 'tb_tu', ''), 'tb_bs': post.get(key + 'tb_bs', ''),
                'child_max': post.get(key + 'child_max', ''), 'links_auto': links_auto,
                'link': post.get(key + 'link', ''),
+               'tie_takes_bonus': post.get(key + 'tie_takes_bonus') == '1',
                'items': _as_tree([dict(r) for r in raw], home if len(cats) == 1 and not is_pool else '')}
         spec = {'name': name, 'categories': cats, 'is_pool': is_pool, 'items': [],
                 'links_auto': links_auto, 'child_max': _int(row['child_max'], 0, 0, 50) or None,
-                'link': _int(row['link'], 0, 0, 50) or None}
+                'link': _int(row['link'], 0, 0, 50) or None,
+                'tie_takes_bonus': row['tie_takes_bonus']}
         try:
             spec['tu'] = dl.to_decimal(row['tu'])
             spec['bs'] = dl.to_decimal(row['bs'])

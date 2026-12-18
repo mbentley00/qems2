@@ -79,26 +79,54 @@ def pair(tu, bs):
     return '{0} / {1}'.format(fmt(tu), fmt(bs))
 
 
-def largest_remainder(total, weights):
-    """Split the whole number `total` in proportion to `weights` so the parts
-    are whole and add up to `total` exactly: everyone gets the floor of their
-    share and the largest remainders get the leftover ones. All-zero weights
-    split evenly."""
+def _shares(total, weights):
     n = len(weights)
-    if n == 0 or total <= 0:
-        return [0] * n
     weights = [max(0.0, float(w)) for w in weights]
     s = sum(weights)
     if s <= 0:
         weights = [1.0] * n
         s = float(n)
     shares = [total * w / s for w in weights]
-    floors = [int(math.floor(x + 1e-9)) for x in shares]
+    return shares, [int(math.floor(x + 1e-9)) for x in shares]
+
+
+def largest_remainder(total, weights, rank=None):
+    """Split the whole number `total` in proportion to `weights` so the parts
+    are whole and add up to `total` exactly: everyone gets the floor of their
+    share and the largest remainders get the leftover ones. All-zero weights
+    split evenly. Equal remainders go to the lowest `rank` (a number per
+    weight), then to the earliest."""
+    n = len(weights)
+    if n == 0 or total <= 0:
+        return [0] * n
+    shares, floors = _shares(total, weights)
     left = total - sum(floors)
-    order = sorted(range(n), key=lambda i: (-(shares[i] - floors[i]), i))
+    rank = rank or [0] * n
+    order = sorted(range(n), key=lambda i: (-round(shares[i] - floors[i], 9), rank[i], i))
     for i in order[:max(0, left)]:
         floors[i] += 1
     return floors
+
+
+def rounded_up(total, weights, parts):
+    """Which of `parts` (as largest_remainder split `total`) got more than the
+    floor of their share."""
+    if not weights or total <= 0:
+        return [False] * len(weights)
+    return [p > f for p, f in zip(parts, _shares(total, weights)[1])]
+
+
+def split_pair(tu_total, tu_weights, bs_total, bs_weights, takes_bonus=None):
+    """Split tossups and bonuses alike, but stagger their ties: two 0.5 / 0.5
+    lines over 13 packets come to 7 / 6 and 6 / 7, not 7 / 7 and 6 / 6. A
+    part flagged in `takes_bonus` gives up a tied tossup and takes a tied
+    bonus first."""
+    flags = [bool(f) for f in (takes_bonus or [False] * len(tu_weights))]
+    tu = largest_remainder(tu_total, tu_weights, rank=[int(f) for f in flags])
+    up = rounded_up(tu_total, tu_weights, tu)
+    bs = largest_remainder(bs_total, bs_weights,
+                           rank=[0 if f else 1 + int(u) for f, u in zip(flags, up)])
+    return tu, bs
 
 
 def path_parts(path):
@@ -272,13 +300,19 @@ def line_totals(qset, lines=None):
 
     Each column is split with largest remainders so it adds up to its total
     exactly: 1.25 Biology over 10 packets is 12.5, and one of the lines with a
-    half gets the extra question.
+    half gets the extra question. Tied lines take turns: the one that gets the
+    extra tossup leaves the extra bonus to another (see split_pair).
     """
     if lines is None:
         lines = list(qset.distribution_lines.all())
     n = max(qset.num_packets or 0, 0)
     out = {line.id: {'tu': {}, 'bs': {}} for line in lines}
     summary = {}
+    tu_w = [float(l.tossups or 0) for l in lines]
+    bs_w = [float(l.bonuses or 0) for l in lines]
+    packets = dict(zip(('tu', 'bs'), split_pair(
+        int(round(sum(tu_w) * n)), tu_w, int(round(sum(bs_w) * n)), bs_w,
+        [getattr(l, 'tie_takes_bonus', False) for l in lines])))
 
     def split(total, fixed, weights):
         """Lines given a number by hand keep it; the rest of `total` is
@@ -297,8 +331,7 @@ def line_totals(qset, lines=None):
             ('bs', 'bonuses', qset.tiebreak_bonuses_per_packet, qset.extra_bonuses,
              'tiebreak_bonuses', 'extra_bonuses')):
         weights = [float(getattr(l, attr) or 0) for l in lines]
-        in_packets_total = int(round(sum(weights) * n))
-        in_packets = largest_remainder(in_packets_total, weights)
+        in_packets = packets[key]
         tb_fixed = [getattr(l, tb_attr, None) for l in lines]
         tiebreak = split((tb_pp or 0) * n, tb_fixed, weights)
         x_fixed = [getattr(l, x_attr) for l in lines]
@@ -322,8 +355,9 @@ def line_totals(qset, lines=None):
     return out
 
 
-def _allocate_line(line, total, attr, entries):
-    """Split one line's total for one type over its categories' entries.
+def _entry_weights(line, attr, entries):
+    """How one line's count for one type is weighted over its categories'
+    entries, in the order of `entries`.
 
     The breakdown's counts are weights: an entry under a breakdown row gets
     that row's share (all of it if the entry *is* that path, an even split if
@@ -332,7 +366,7 @@ def _allocate_line(line, total, attr, entries):
     top-level entry when it has one.
     """
     if not entries:
-        return {}
+        return []
     all_items = list(line.items.all())
     parents = item_parents([it.path for it in all_items])
     # A row with rows under it keeps only what they leave over of its count:
@@ -374,10 +408,19 @@ def _allocate_line(line, total, attr, entries):
         for e in takers:
             weights[e.id] = weights.get(e.id, 0.0) + share / len(takers)
     # Breakdown rows naming a path with no entry under it lose their weight;
-    # what is left is scaled up to the line's total below.
-    ids = [e.id for e in entries]
-    split = largest_remainder(total, [weights.get(i, 0.0) for i in ids])
-    return dict(zip(ids, split))
+    # what is left is scaled up to the line's total when it is split.
+    return [weights.get(e.id, 0.0) for e in entries]
+
+
+def _allocate_line(line, totals, entries):
+    """Split one line's tossup and bonus totals over its categories' entries:
+    {entry id: {'tu': n, 'bs': n}}. Ties are staggered as between lines, so
+    0.5 / 0.5 Opera and Ballet don't both round up."""
+    if not entries:
+        return {}
+    tu, bs = split_pair(totals['tu']['total'], _entry_weights(line, 'tossups', entries),
+                        totals['bs']['total'], _entry_weights(line, 'bonuses', entries))
+    return {e.id: {'tu': t, 'bs': b} for e, t, b in zip(entries, tu, bs)}
 
 
 def derive(qset):
@@ -398,10 +441,7 @@ def derive(qset):
                 continue
             claimed.add(name.lower())
             entries.extend(by_top.get(name.lower(), []))
-        for key, attr in (('tu', 'tossups'), ('bs', 'bonuses')):
-            alloc = _allocate_line(line, totals[line.id][key]['total'], attr, entries)
-            for entry_id, value in alloc.items():
-                per_entry.setdefault(entry_id, {'tu': 0, 'bs': 0})[key] = value
+        per_entry.update(_allocate_line(line, totals[line.id], entries))
 
     with transaction.atomic():
         existing = {s.dist_entry_id: s for s in qset.setwidedistributionentry_set.all()}
@@ -738,9 +778,9 @@ def _short(x):
 def apply_lines(qset, specs, replace=True):
     """Save lines from plain dicts ({'name', 'categories', 'is_pool', 'tu',
     'bs', 'extra_tu', 'extra_bs', 'child_max', 'links_auto', 'groups_differ',
-    'items': [{'path', 'tu', 'bs', 'link', 'child_max'}]}). Makes sure the set
-    owns its distribution and that every category a line names exists in it,
-    then rewrites everything derived. Links are worked out from the counts
+    'tie_takes_bonus', 'items': [{'path', 'tu', 'bs', 'link', 'child_max'}]}).
+    Makes sure the set owns its distribution and that every category a line
+    names exists in it, then rewrites everything derived. Links are worked out from the counts
     unless the spec says they were set by hand."""
     give_set_own_distribution(qset)
     qset.refresh_from_db()
@@ -765,7 +805,8 @@ def apply_lines(qset, specs, replace=True):
                 extra_tossups=spec.get('extra_tu'), extra_bonuses=spec.get('extra_bs'),
                 tiebreak_tossups=spec.get('tb_tu'), tiebreak_bonuses=spec.get('tb_bs'),
                 child_max=spec.get('child_max'), links_auto=spec.get('links_auto', True) is not False,
-                groups_differ=bool(spec.get('groups_differ')), sort_order=start + i)
+                groups_differ=bool(spec.get('groups_differ')),
+                tie_takes_bonus=bool(spec.get('tie_takes_bonus')), sort_order=start + i)
             line.set_category_list(names)
             line.save()
             items = [dict(it, path=' - '.join(path_parts(it.get('path'))))
@@ -871,7 +912,7 @@ def specs_from_set(qset):
                  'extra_tu': l.extra_tossups, 'extra_bs': l.extra_bonuses,
                  'tb_tu': l.tiebreak_tossups, 'tb_bs': l.tiebreak_bonuses,
                  'child_max': l.child_max, 'links_auto': l.links_auto, 'groups_differ': l.groups_differ,
-                 'link': l.link,
+                 'link': l.link, 'tie_takes_bonus': l.tie_takes_bonus,
                  'items': [{'path': it.path, 'tu': it.tossups, 'bs': it.bonuses,
                             'link': it.link, 'child_max': it.child_max}
                            for it in l.items.all()]}

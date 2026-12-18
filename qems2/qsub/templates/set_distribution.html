@@ -380,6 +380,9 @@ html[data-theme="dark"] .sd-sub-btn { background: var(--qx-card); border-color: 
 .sd-top-links { padding: 8px 16px; border-top: 1px solid #efeff4; font-size: 0.82rem; color: #555a68; }
 .sd-top-links:empty { display: none; }
 .sd-top-links p { margin: 0 0 3px; font-size: 0.82rem; }
+.sd-swap { margin: 0 0 0 8px; border: 0; background: transparent; color: #1d5fa8; font-size: 0.82rem; cursor: pointer; padding: 0; }
+.sd-swap:hover, .sd-swap:focus { text-decoration: underline; background: transparent; color: #1d5fa8; }
+.sd-swap:disabled { display: none; }
 .sd-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 6px; font-size: 0.82rem; }
 .sd-mode label { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 0.82rem; font-weight: 500; }
 .sd-mode input { margin: 0; }
@@ -996,6 +999,46 @@ $(function () {
         refreshTree($(this).closest('.sd-line'), true);
     });
 
+    // What each category gets in the set's packets, as the server works it
+    // out (distribution_lines.split_pair): largest remainders, with tied
+    // categories taking turns between the extra tossup and the extra bonus.
+    function roundHalfEven(x) {
+        var f = Math.floor(x), d = x - f;
+        if (Math.abs(d - 0.5) < 1e-9) { return f % 2 === 0 ? f : f + 1; }
+        return Math.round(x);
+    }
+    function largestRemainder(total, weights, rank) {
+        var s = weights.reduce(function (a, w) { return a + w; }, 0);
+        if (!weights.length || total <= 0) { return { parts: weights.map(function () { return 0; }), up: weights.map(function () { return false; }) }; }
+        if (s <= 0) { weights = weights.map(function () { return 1; }); s = weights.length; }
+        // Weights are hundredths, so the remainders compare exactly.
+        var floors = weights.map(function (w) { return Math.floor(total * w / s); });
+        var rems = weights.map(function (w, i) { return total * w - floors[i] * s; });
+        var left = total - floors.reduce(function (a, f) { return a + f; }, 0);
+        var order = weights.map(function (w, i) { return i; }).sort(function (a, b) {
+            return (rems[b] - rems[a]) || (rank[a] - rank[b]) || (a - b);
+        });
+        var up = weights.map(function () { return false; });
+        order.slice(0, Math.max(0, left)).forEach(function (i) { floors[i] += 1; up[i] = true; });
+        return { parts: floors, up: up };
+    }
+    function splitPair(tuW, bsW, flags, packets) {
+        var sum = function (ws) { return ws.reduce(function (a, w) { return a + w; }, 0); };
+        var tu = largestRemainder(roundHalfEven(sum(tuW) * packets / 100), tuW, flags.map(function (f) { return f ? 1 : 0; }));
+        var bs = largestRemainder(roundHalfEven(sum(bsW) * packets / 100), bsW,
+            flags.map(function (f, i) { return f ? 0 : 1 + (tu.up[i] ? 1 : 0); }));
+        return { tu: tu.parts, bs: bs.parts, tuUp: tu.up };
+    }
+    function tieFlag($line) { return $line.find('.sd-tie-bonus').val() === '1'; }
+    function packetSplit($live, flags) {
+        var tuW = [], bsW = [];
+        $live.each(function () {
+            tuW.push(hundredths($(this).find('.sd-line-tu').val()));
+            bsW.push(hundredths($(this).find('.sd-line-bs').val()));
+        });
+        return splitPair(tuW, bsW, flags, parseInt($('#sd-packets').val(), 10) || 0);
+    }
+
     // Links between the categories themselves, as between rows.
     function refreshTopLinks() {
         var auto = $('.sd-top-auto:checked').val() !== '0';
@@ -1009,25 +1052,54 @@ $(function () {
         }
         $form.find('.sd-line-link').prop('disabled', auto).each(function () { $(this).attr('data-link', $(this).val()); });
         var byLink = {};
-        $live.each(function () {
+        $live.each(function (k) {
             var l = $(this).find('.sd-line-link').val();
-            if (l) { (byLink[l] = byLink[l] || []).push($(this)); }
+            if (l) { (byLink[l] = byLink[l] || []).push(k); }
         });
+        var flags = $live.map(function () { return tieFlag($(this)); }).get();
+        var split = packetSplit($live, flags);
+        var packets = parseInt($('#sd-packets').val(), 10) || 0;
         var out = [];
         Object.keys(byLink).sort().forEach(function (l) {
-            var rows = byLink[l];
-            if (rows.length < 2) { return; }
+            var idx = byLink[l];
+            if (idx.length < 2) { return; }
+            var rows = idx.map(function (k) { return $live.eq(k); });
+            var name = function ($r) { return $.trim($r.find('.sd-line-name').val()) || '?'; };
             var tu = 0, bs = 0;
             rows.forEach(function ($r) { tu += hundredths($r.find('.sd-line-tu').val()); bs += hundredths($r.find('.sd-line-bs').val()); });
             var $p = $('<p>').toggleClass('sd-link-odd', !!(tu % 100 || bs % 100));
             $('<span class="sd-link-tag sd-link">').attr('data-link', l).text(LETTERS.charAt(parseInt(l, 10) - 1)).appendTo($p);
-            $p.append(document.createTextNode(rows.map(function ($r) { return $.trim($r.find('.sd-line-name').val()) || '?'; })
-                .join(' + ') + ' share ' + fmt(tu / 100) + ' / ' + fmt(bs / 100) + ' a packet'));
+            $p.append(document.createTextNode(rows.map(name).join(' + ') + ' share ' + fmt(tu / 100) + ' / ' + fmt(bs / 100) + ' a packet'));
+            if (packets) {
+                $p.append(document.createTextNode(' \u00b7 ' + idx.map(function (k, m) {
+                    return name(rows[m]) + ' ' + split.tu[k] + ' / ' + split.bs[k];
+                }).join(', ') + ' in ' + packets + ' packets'));
+                // Swapping hands the tied extras the other way round: only
+                // offered when that changes what any of them gets.
+                var swapped = swapFlags(flags, idx, split), other = packetSplit($live, swapped);
+                if (idx.some(function (k) { return other.tu[k] !== split.tu[k] || other.bs[k] !== split.bs[k]; })) {
+                    $('<button type="button" class="sd-swap">Swap</button>').data('idx', idx).appendTo($p);
+                }
+            }
             out.push($p);
         });
         $('#sd-top-links').empty().append(out);
     }
-    $form.on('input change', '.sd-line-tu, .sd-line-bs, .sd-line-name, .sd-delete, .sd-top-auto', refreshTopLinks);
+    // Members that take a tied bonus go back to taking the tossup; if none
+    // did, those that now get the extra tossup take the bonus instead.
+    function swapFlags(flags, idx, split) {
+        var out = flags.slice(), any = idx.some(function (k) { return flags[k]; });
+        idx.forEach(function (k) { out[k] = any ? false : split.tuUp[k]; });
+        return out;
+    }
+    $form.on('click', '.sd-swap', function () {
+        var $live = $lines.children('.sd-line').filter(function () { return !$(this).find('.sd-delete').prop('checked'); });
+        var flags = $live.map(function () { return tieFlag($(this)); }).get();
+        var swapped = swapFlags(flags, $(this).data('idx'), packetSplit($live, flags));
+        $live.each(function (k) { $(this).find('.sd-tie-bonus').val(swapped[k] ? '1' : ''); });
+        refreshTopLinks();
+    });
+    $form.on('input change', '.sd-line-tu, .sd-line-bs, .sd-line-name, .sd-delete, .sd-top-auto, #sd-packets', refreshTopLinks);
     $form.on('change', '.sd-line-link', function () { $(this).attr('data-link', $(this).val()); refreshTopLinks(); });
     $('#sd-add-line').on('click', refreshTopLinks);
     refreshTopLinks();

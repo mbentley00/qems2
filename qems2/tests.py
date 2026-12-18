@@ -17648,6 +17648,68 @@ class PerPacketDistributionTests(TestCase):
         self.assertEqual(dl.largest_remainder(10, [1, 1, 1]), [4, 3, 3])
         self.assertEqual(sum(dl.largest_remainder(125, [1.25, 1, 1, 1, 0.75])), 125)
         self.assertEqual(dl.largest_remainder(3, [0, 0]), [2, 1])
+        self.assertEqual(dl.largest_remainder(13, [0.5, 0.5], rank=[1, 0]), [6, 7])
+
+    def test_tied_halves_take_turns_between_tossup_and_bonus(self):
+        # 0.5 / 0.5 Philosophy and Social Science over 13 packets: 6.5 each.
+        tu, bs = dl.split_pair(13, [0.5, 0.5], 13, [0.5, 0.5])
+        self.assertEqual((tu, bs), ([7, 6], [6, 7]))
+        tu, bs = dl.split_pair(13, [0.5, 0.5], 13, [0.5, 0.5], takes_bonus=[True, False])
+        self.assertEqual((tu, bs), ([6, 7], [7, 6]))
+        # Whole shares are untouched by the flag.
+        self.assertEqual(dl.split_pair(26, [1, 1], 26, [1, 1], [True, False]), ([13, 13], [13, 13]))
+
+    def test_tied_sub_categories_take_turns_too(self):
+        self._switch()
+        self.qset.num_packets = 13
+        self.qset.save()
+        lit = self.qset.distribution_lines.get(name='Literature')
+        lit.tossups = lit.bonuses = 1
+        lit.save()
+        lit.items.all().delete()
+        for k, sub in enumerate(('American', 'British')):
+            DistributionLineItem.objects.create(line=lit, path='Literature - ' + sub, tossups=Decimal('0.5'),
+                                                bonuses=Decimal('0.5'), sort_order=k)
+        dl.derive(self.qset)
+        got = {s.dist_entry.subcategory: (s.num_tossups, s.num_bonuses)
+               for s in self.qset.setwidedistributionentry_set.select_related('dist_entry')
+               if s.dist_entry.category == 'Literature'}
+        self.assertEqual(sorted(got.values()), [(6, 7), (7, 6)])
+
+    def _halves_post(self, philosophy_takes_bonus=False):
+        philosophy = {'name': 'Philosophy', 'tu': '0.5', 'bs': '0.5', 'item_count': 0}
+        if philosophy_takes_bonus:
+            philosophy['tie_takes_bonus'] = '1'
+        data = self._page_post(num_packets=13, extra_lines=(
+            philosophy, {'name': 'Social Science', 'tu': '0.5', 'bs': '0.5', 'item_count': 0}))
+        resp = self.client.post('/set_distribution/{0}/'.format(self.qset.id), data)
+        self.assertEqual(resp.status_code, 302)
+        self.qset.refresh_from_db()
+        totals = dl.line_totals(self.qset)
+        lines = {l.name: l for l in self.qset.distribution_lines.all()}
+        return lines, {name: (totals[l.id]['tu']['packets'], totals[l.id]['bs']['packets'])
+                       for name, l in lines.items()}
+
+    def test_linked_halves_are_not_both_rounded_up(self):
+        self._switch()
+        lines, got = self._halves_post()
+        self.assertEqual(lines['Philosophy'].link, lines['Social Science'].link)
+        self.assertEqual(got['Philosophy'], (7, 6))
+        self.assertEqual(got['Social Science'], (6, 7))
+        self.assertEqual(self._totals(self.qset)['Philosophy'], (7, 6))
+
+    def test_swapping_which_half_takes_the_extra_tossup(self):
+        self._switch()
+        lines, got = self._halves_post(philosophy_takes_bonus=True)
+        self.assertTrue(lines['Philosophy'].tie_takes_bonus)
+        self.assertFalse(lines['Social Science'].tie_takes_bonus)
+        self.assertEqual(got['Philosophy'], (6, 7))
+        self.assertEqual(got['Social Science'], (7, 6))
+        self.assertEqual(self._totals(self.qset)['Social Science'], (7, 6))
+        # The choice survives a plain re-save of the page, which posts it back.
+        resp = self.client.get('/set_distribution/{0}/'.format(self.qset.id))
+        self.assertContains(resp, 'name="line-{0}-tie_takes_bonus" value="1"'.format(
+            list(self.qset.distribution_lines.all()).index(lines['Philosophy'])))
 
     def test_a_pool_caps_its_categories_together_in_the_packetizer(self):
         self._switch()

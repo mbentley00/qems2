@@ -536,9 +536,12 @@ class QuestionSet (models.Model):
     # What the settings page offers. Named so the page can label them, and far
     # enough apart to tell apart at sixteen pixels.
     FAVICON_COLORS = [
-        ('#5b34d6', 'Purple'), ('#2563eb', 'Blue'), ('#0891b2', 'Teal'),
-        ('#16a34a', 'Green'), ('#ca8a04', 'Amber'), ('#ea580c', 'Orange'),
-        ('#dc2626', 'Red'), ('#db2777', 'Pink'), ('#4b5563', 'Slate'),
+        ('#5b34d6', 'Purple'), ('#c026d3', 'Fuchsia'), ('#1e3a8a', 'Navy'),
+        ('#2563eb', 'Blue'), ('#0891b2', 'Teal'), ('#166534', 'Forest'),
+        ('#16a34a', 'Green'), ('#65a30d', 'Lime'), ('#ca8a04', 'Amber'),
+        ('#ea580c', 'Orange'), ('#92400e', 'Brown'), ('#dc2626', 'Red'),
+        ('#9f1239', 'Maroon'), ('#db2777', 'Pink'), ('#4b5563', 'Slate'),
+        ('#111827', 'Black'),
     ]
 
     def favicon_svg(self):
@@ -1609,6 +1612,10 @@ class DistributionLine(models.Model):
     # Lines sharing a number are linked: 0.5 / 0.5 Philosophy and 0.5 / 0.5
     # Social Science share one slot a packet. Null: not linked.
     link = models.PositiveSmallIntegerField(null=True, blank=True)
+    # When this line ties with others for an extra question across the set
+    # (0.5 / 0.5 Philosophy and Social Science over 13 packets), it takes the
+    # extra bonus and leaves the extra tossup: 6 / 7 rather than 7 / 6.
+    tie_takes_bonus = models.BooleanField(default=False)
     sort_order = models.IntegerField(default=0)
 
     class Meta:
