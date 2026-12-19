@@ -571,13 +571,22 @@ def restore_legacy(qset):
     def dec(v):
         return None if v in (None, '') else Decimal(v)
 
+    def old_path(entry, rows):
+        """The entry's path in the snapshot: a bare category may have become
+        its own "Other" since (name_bare_entry_other)."""
+        path = entry_path(entry)
+        parts = entry_parts(entry)
+        if path not in rows and len(parts) == 2 and parts[1] == 'Other' and parts[0] in rows:
+            return parts[0]
+        return path
+
     with transaction.atomic():
         for row in qset.setwidedistributionentry_set.select_related('dist_entry'):
-            tu, bs = totals.get(entry_path(row.dist_entry), [0, 0])
+            tu, bs = totals.get(old_path(row.dist_entry, totals), [0, 0])
             row.num_tossups, row.num_bonuses = tu or 0, bs or 0
             row.save(update_fields=['num_tossups', 'num_bonuses'])
         for row in qset.tiebreakdistributionentry_set.select_related('dist_entry'):
-            path = entry_path(row.dist_entry)
+            path = old_path(row.dist_entry, tiebreak)
             if path in tiebreak:
                 row.num_tossups, row.num_bonuses = tiebreak[path]
                 row.save(update_fields=['num_tossups', 'num_bonuses'])
@@ -784,7 +793,29 @@ def apply_lines(qset, specs, replace=True):
     unless the spec says they were set by hand."""
     give_set_own_distribution(qset)
     qset.refresh_from_db()
+    specs = [dict(spec) for spec in specs]
+    # Categories whose own name was a row among their sub-categories.
+    own_rows = set()
+    for line in qset.distribution_lines.prefetch_related('items'):
+        if not line.is_pool and len(line.items.all()) > 1:
+            own_rows.update(_lower_parts(it.path)[0] for it in line.items.all() if len(_lower_parts(it.path)) == 1)
+    for spec in specs:
+        names = [c for c in spec.get('categories', []) if c and c.strip()]
+        if spec.get('is_pool') or len(names) != 1:
+            continue
+        items, limit = split_home_row(spec.get('items', []), names[0], spec.get('tu'), spec.get('bs'))
+        if items is not spec.get('items') and len(items) == len(spec.get('items', [])):
+            own_rows.add(names[0].lower())
+        spec['items'] = items
+        spec['child_max'] = spec.get('child_max') or limit
+        if spec.get('own_row'):
+            own_rows.add(names[0].lower())
     with transaction.atomic():
+        for spec in specs:
+            for item in spec.get('items', []):
+                parts = _lower_parts(item.get('path'))
+                if len(parts) == 2 and parts[1] == 'other' and parts[0] in own_rows:
+                    name_bare_entry_other(qset, parts[0])
         if replace:
             qset.distribution_lines.all().delete()
         start = qset.distribution_lines.count()
@@ -907,7 +938,7 @@ def specs_from_set(qset):
     """The lines of a set as specs (for copying), working them out from its
     totals first if it has not switched."""
     if qset.per_packet_distribution and qset.distribution_lines.exists():
-        return [{'name': l.name, 'categories': l.category_list(), 'is_pool': l.is_pool,
+        specs = [{'name': l.name, 'categories': l.category_list(), 'is_pool': l.is_pool,
                  'tu': l.tossups, 'bs': l.bonuses, 'rule': l.rule,
                  'extra_tu': l.extra_tossups, 'extra_bs': l.extra_bonuses,
                  'tb_tu': l.tiebreak_tossups, 'tb_bs': l.tiebreak_bonuses,
@@ -917,6 +948,12 @@ def specs_from_set(qset):
                             'link': it.link, 'child_max': it.child_max}
                            for it in l.items.all()]}
                 for l in qset.distribution_lines.prefetch_related('items')]
+        for spec in specs:
+            if not spec['is_pool'] and len(spec['categories']) == 1:
+                spec['items'], limit = split_home_row(spec['items'], spec['categories'][0],
+                                                      spec['tu'], spec['bs'], saved=True)
+                spec['child_max'] = spec['child_max'] or limit
+        return specs
     return specs_from_proposal(propose_lines(qset))
 
 
@@ -1345,6 +1382,59 @@ def item_parents(paths):
                     best = j
         out.append(best)
     return out
+
+
+def split_home_row(items, home, tu, bs, saved=False):
+    """(rows, child_max) with a row named for the category itself standing
+    beside the others as "<category> - Other", not over them: 1.5 Other with
+    0.5 Other, 0.5 Current Events and 0.5 Geography under it is three equal
+    rows. `items` are dicts with 'path', 'tu', 'bs' and 'child_max'; `home`
+    is the one category the line is about, `tu` / `bs` its own counts.
+
+    Left alone when it is the only row, or when "<category> - Other" has a
+    row already. A row with no counts, or with all of the line's, says
+    nothing the line doesn't and is dropped (its child_max goes back for the
+    line). `saved`: rows stored before this, where the row's count included
+    the ones under it, so it keeps only what they leave."""
+    key = _lower_parts(home)
+    if len(key) != 1:
+        return items, None
+    paths = [_lower_parts(_get(it, 'path')) for it in items]
+    if paths.count(key) != 1 or (key[0], 'other') in paths:
+        return items, None
+    at = paths.index(key)
+    others = [it for it, p in zip(items, paths) if len(p) > 1 and p[0] == key[0]]
+    if not others:
+        return items, None
+    row = dict(items[at])
+    counts = {'tu': row.get('tu'), 'bs': row.get('bs')}
+    blank = all(v in (None, '') for v in counts.values())
+    whole = _dec(counts['tu']) >= _dec(tu) and _dec(counts['bs']) >= _dec(bs)
+    if saved and not blank and not whole:
+        parents = item_parents([_get(it, 'path') for it in items])
+        for k in ('tu', 'bs'):
+            if counts[k] not in (None, ''):
+                under = sum((_dec(it.get(k)) for it, p in zip(items, parents) if p == at), ZERO)
+                row[k] = max(ZERO, _dec(counts[k]) - under)
+        blank = not _dec(row.get('tu')) and not _dec(row.get('bs'))
+    if blank or whole:
+        return items[:at] + items[at + 1:], row.get('child_max') or None
+    row['path'] = '{0} - Other'.format(path_parts(row['path'])[0])
+    return items[:at] + [row] + items[at + 1:], None
+
+
+def name_bare_entry_other(qset, home):
+    """The set's bare `home` category becomes "<home> - Other", so questions
+    filed under it count toward that row. Only on a set that owns its
+    distribution; nothing happens if "<home> - Other" exists already."""
+    mine = [e for e in set_entries(qset) if _lower_parts(entry_path(e))[:1] == _lower_parts(home)]
+    if any(_lower_parts(entry_path(e))[1:] == ('other',) for e in mine):
+        return
+    for e in mine:
+        if len(entry_parts(e)) == 1:
+            e.subcategory = 'Other'
+            e.save(update_fields=['subcategory'])
+            return
 
 
 def _dec(value):

@@ -9611,11 +9611,15 @@ def _grid_cell_payload(question, qtype, tag_names=None, warnings=None):
 def _per_packet_target(qset, qtype):
     """How many rows a packet should have room for in the grid.
 
-    The distribution's per-packet quota total is the truest statement of how
+    A set with its own per-packet distribution says so outright. Otherwise
+    the distribution's per-packet quota total is the truest statement of how
     many questions belong in a packet — usually 20, or 21/22/24 when the set
     carries tiebreakers — so prefer it, ignoring implausible totals (an
     imported distribution can hold whole-set counts). Otherwise fall back to
     the set's packetization setting, then to 20."""
+    configured = qset.tossups_per_packet if qtype == 'tossup' else qset.bonuses_per_packet
+    if qset.per_packet_distribution:
+        return configured or 20
     field = 'min_tossups' if qtype == 'tossup' else 'min_bonuses'
     total = 0
     if qset.distribution_id:
@@ -9623,7 +9627,6 @@ def _per_packet_target(qset, qtype):
                     for e in qset.distribution.distributionentry_set.all())
     if 1 <= total <= 60:
         return total
-    configured = qset.tossups_per_packet if qtype == 'tossup' else qset.bonuses_per_packet
     return configured or 20
 
 

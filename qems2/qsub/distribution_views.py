@@ -63,6 +63,7 @@ def _pair_fields(post, name, default):
 def _lines_from_db(qset):
     out = []
     for i, line in enumerate(qset.distribution_lines.prefetch_related('items')):
+        items, limit = _rows_for_display(line)
         out.append({
             'idx': i, 'id': line.id, 'name': line.name,
             'categories': ', '.join(line.category_list()), 'category_list': line.category_list(),
@@ -73,9 +74,9 @@ def _lines_from_db(qset):
             'tb_bs': '' if line.tiebreak_bonuses is None else line.tiebreak_bonuses,
             'extra_tu_set': line.extra_tossups is not None, 'extra_bs_set': line.extra_bonuses is not None,
             'tb_tu_set': line.tiebreak_tossups is not None, 'tb_bs_set': line.tiebreak_bonuses is not None,
-            'items': _rows_for_display(line),
+            'items': items,
             'groups_differ': line.groups_differ,
-            'child_max': line.child_max or '', 'links_auto': line.links_auto,
+            'child_max': line.child_max or limit or '', 'links_auto': line.links_auto,
             'tie_takes_bonus': line.tie_takes_bonus,
             'obj': line,
         })
@@ -88,16 +89,22 @@ def _rows_for_display(line):
     """What a category's Sub-categories tree shows: its rows, plus a blank
     row for any top-level category it covers that no row names (a pool made
     before rows existed, or a category whose name differs from what it
-    covers), so nothing it counts is hidden."""
+    covers), so nothing it counts is hidden. With it, the line's own
+    sub-category limit if a row dropped by split_home_row carried one."""
     items = list(line.items.all())
     rows = [{'path': it.path, 'tu': dl.fmt(it.tossups), 'bs': dl.fmt(it.bonuses),
              'link': link or '', 'child_max': it.child_max or ''}
             for it, link in zip(items, dl.line_links(line, items))]
+    limit = None
+    if _home(line):
+        rows, limit = dl.split_home_row(rows, _home(line), line.tossups, line.bonuses, saved=True)
+        for r in rows:
+            r['tu'], r['bs'] = [dl.fmt(r[k]) if isinstance(r[k], Decimal) else r[k] for k in ('tu', 'bs')]
     named = {dl.path_parts(r['path'])[0].lower() for r in rows if dl.path_parts(r['path'])}
     for cat in line.category_list():
         if cat.lower() not in named and not (not rows and cat.lower() == line.name.lower()):
             rows.append({'path': cat, 'tu': '', 'bs': '', 'link': '', 'child_max': ''})
-    return _as_tree(rows, _home(line))
+    return _as_tree(rows, _home(line)), limit
 
 
 def _as_tree(rows, home):
@@ -195,6 +202,20 @@ def _lines_from_post(post, tops=(), paths=()):
             name = cats[0] if len(cats) == 1 else ' / '.join(cats)
         is_pool = bool(post.get(key + 'pool')) or len(cats) > 1
 
+        # A row with the category's own name is the rest of it, beside the
+        # other rows. Counts that can't be read are reported further down.
+        own_row, limit = False, None
+        if len(cats) == 1 and not is_pool:
+            try:
+                parsed = [dict(r, n=n, tu=dl.to_decimal(r['tu'], allow_blank=True),
+                               bs=dl.to_decimal(r['bs'], allow_blank=True)) for n, r in enumerate(raw)]
+                kept, limit = dl.split_home_row(parsed, cats[0], dl.to_decimal(post.get(key + 'tu', '')),
+                                                dl.to_decimal(post.get(key + 'bs', '')))
+                own_row = kept is not parsed and len(kept) == len(parsed)
+                raw = [dict(raw[r['n']], path=r['path']) for r in kept]
+            except ValueError:
+                pass
+
         # Links come from the counts unless the page says they were set by
         # hand; a post without the switch (an older form) means automatic.
         links_auto = post.get(key + 'links_auto', '1') != '0'
@@ -202,14 +223,14 @@ def _lines_from_post(post, tops=(), paths=()):
                'is_pool': is_pool, 'tu': post.get(key + 'tu', ''), 'bs': post.get(key + 'bs', ''),
                'extra_tu': post.get(key + 'extra_tu', ''), 'extra_bs': post.get(key + 'extra_bs', ''),
                'tb_tu': post.get(key + 'tb_tu', ''), 'tb_bs': post.get(key + 'tb_bs', ''),
-               'child_max': post.get(key + 'child_max', ''), 'links_auto': links_auto,
+               'child_max': post.get(key + 'child_max', '') or limit or '', 'links_auto': links_auto,
                'link': post.get(key + 'link', ''),
                'tie_takes_bonus': post.get(key + 'tie_takes_bonus') == '1',
                'items': _as_tree([dict(r) for r in raw], home if len(cats) == 1 and not is_pool else '')}
         spec = {'name': name, 'categories': cats, 'is_pool': is_pool, 'items': [],
                 'links_auto': links_auto, 'child_max': _int(row['child_max'], 0, 0, 50) or None,
                 'link': _int(row['link'], 0, 0, 50) or None,
-                'tie_takes_bonus': row['tie_takes_bonus']}
+                'tie_takes_bonus': row['tie_takes_bonus'], 'own_row': own_row}
         try:
             spec['tu'] = dl.to_decimal(row['tu'])
             spec['bs'] = dl.to_decimal(row['bs'])
@@ -265,7 +286,10 @@ def _lines_from_post(post, tops=(), paths=()):
 
 def _page_context(qset, writer, lines, posted=False):
     owner, editor, member = _roles(qset, writer)
-    paths = dl.category_paths(qset)
+    # With the rows' own paths, so the page reads a name the way they mean it
+    # before the category exists.
+    paths = sorted(set(dl.category_paths(qset)) | {it['path'] for l in lines for it in l['items']},
+                   key=str.lower)
     ctx = {'qset': qset, 'user': writer, 'lines': lines, 'can_edit': editor, 'is_owner': owner,
            'category_paths': paths, 'top_names': dl.top_level_names(qset),
            'link_letters': list(enumerate('ABCDEFGH', 1)), 'posted': posted}

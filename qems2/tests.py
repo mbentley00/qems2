@@ -17578,6 +17578,58 @@ class PerPacketDistributionTests(TestCase):
         self.assertEqual(self.qset.num_packets, 13)
         self.assertEqual(self._totals(self.qset)['Literature'], (52, 52))
 
+    def _other_post(self, own='0.5'):
+        return self._page_post(extra_lines=[{
+            'name': 'Other', 'home': 'Other', 'tu': '1.5', 'bs': '1.5', 'item_count': 3,
+            'item-0-path': 'Other', 'item-0-tu': own, 'item-0-bs': own,
+            'item-1-path': 'Other - News', 'item-1-tu': '0.5', 'item-1-bs': '0.5',
+            'item-2-path': 'Other - Maps', 'item-2-tu': '0.5', 'item-2-bs': '0.5'}])
+
+    def test_a_row_named_for_its_category_stands_beside_the_others(self):
+        self._switch()
+        bare = DistributionEntry.objects.create(
+            distribution=self.qset.distribution, category='Other', subcategory='',
+            min_tossups=0, min_bonuses=0, max_tossups=0, max_bonuses=0)
+        url = '/set_distribution/{0}/'.format(self.qset.id)
+        self.assertEqual(self.client.post(url, self._other_post()).status_code, 302)
+        line = self.qset.distribution_lines.get(name='Other')
+        self.assertEqual([i.path for i in line.items.all()], ['Other - Other', 'Other - News', 'Other - Maps'])
+        bare.refresh_from_db()
+        self.assertEqual(bare.subcategory, 'Other')     # its questions count toward the row
+        got = {s.dist_entry.subcategory: s.num_tossups for s in
+               self.qset.setwidedistributionentry_set.filter(dist_entry__category='Other')}
+        self.assertEqual(got, {'Other': 6, 'News': 6, 'Maps': 6})
+        items = [l for l in self.client.get(url).context['lines'] if l['name'] == 'Other'][0]['items']
+        self.assertEqual([(i['label'], i['depth']) for i in items], [('Other', 1), ('News', 1), ('Maps', 1)])
+
+    def test_a_row_restating_the_whole_category_is_dropped(self):
+        self._switch()
+        url = '/set_distribution/{0}/'.format(self.qset.id)
+        self.assertEqual(self.client.post(url, self._other_post(own='1.5')).status_code, 302)
+        line = self.qset.distribution_lines.get(name='Other')
+        self.assertEqual([i.path for i in line.items.all()], ['Other - News', 'Other - Maps'])
+
+    def test_a_row_saved_over_the_others_shows_what_it_left(self):
+        self._switch()
+        line = DistributionLine.objects.create(question_set=self.qset, name='Other', categories='Other',
+                                               tossups=2, bonuses=2, sort_order=99)
+        for k, (path, n) in enumerate((('Other', '1.5'), ('Other - News', '1'))):
+            DistributionLineItem.objects.create(line=line, path=path, tossups=Decimal(n), bonuses=Decimal(n),
+                                                sort_order=k)
+        lines = self.client.get('/set_distribution/{0}/'.format(self.qset.id)).context['lines']
+        items = [l for l in lines if l['name'] == 'Other'][0]['items']
+        self.assertEqual([(i['path'], i['tu']) for i in items], [('Other - Other', '0.5'), ('Other - News', '1')])
+
+    def test_the_packet_grid_follows_the_sets_packet_size(self):
+        from qems2.qsub.views import _per_packet_target
+        self._switch()
+        entry = self.qset.distribution.distributionentry_set.first()
+        entry.min_tossups = entry.min_bonuses = 18       # what the old template asked for
+        entry.save()
+        self.assertEqual((_per_packet_target(self.qset, 'tossup'), _per_packet_target(self.qset, 'bonus')), (20, 20))
+        self.qset.per_packet_distribution = False
+        self.assertNotEqual(_per_packet_target(self.qset, 'tossup'), 20)
+
     def test_a_category_on_two_lines_is_refused_without_losing_the_edits(self):
         self._switch()
         resp = self.client.post('/set_distribution/{0}/'.format(self.qset.id), self._page_post(
