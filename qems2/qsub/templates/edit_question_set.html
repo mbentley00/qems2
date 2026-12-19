@@ -54,7 +54,6 @@
 <div class="tabs-content" data-tab="">
 
     <div class="content{% if request.method != 'POST' %} active{% endif %}" id="qset-info">
-        {% autoescape off %}
             {% if message %}
                 <div class="{{ message_class }}">
                     {{ message }}
@@ -67,7 +66,6 @@
                     </div>
                 {% endfor %}
             {% endif %}
-        {% endautoescape %}
 
         <div class="panel header radius text-center">
             <div class="small-7 small-centered columns">
@@ -454,9 +452,9 @@
         </div>
     </div>
     <div class="content{% if request.method == 'POST' %} active{% endif %}" id="settings">
-        {% if request.method == 'POST' %}{% autoescape off %}
+        {% if request.method == 'POST' %}
             {% if message %}<div class="{{ message_class }}">{{ message }}</div>{% endif %}
-        {% endautoescape %}{% endif %}
+        {% endif %}
         <div class="set-info-card">
         <form action="" method="post" class="clearfix set-info-form">
             {% csrf_token %}
@@ -701,18 +699,16 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% autoescape off %}                
                         {% for comment in comment_tab_list %}
                             {% if not comment.is_removed %}
                                 <tr>
                                     <td>{{ comment.comment|commenter_short_name }}</td>
                                     <td>{{ comment.comment.comment|comment_html }}</td>
-                                    <td>{% if comment.question_type == "packet" %}<span class="packet-comment-badge" title="A comment on the packet itself, not on one question">Packet</span> {% endif %}<a href="/edit_{{ comment.question_type }}/{{ comment.question_id }}">{{ comment.question_text }}</a></td>
+                                    <td>{% if comment.question_type == "packet" %}<span class="packet-comment-badge" title="A comment on the packet itself, not on one question">Packet</span> {% endif %}<a href="/edit_{{ comment.question_type }}/{{ comment.question_id }}">{{ comment.question_text|safe }}</a></td>
                                     <td>{{ comment.comment.submit_date|to_short_datetime }}</td>
                                 </tr>
                             {% endif %}
                         {% endfor %}
-                    {% endautoescape %}
                 </tbody>
             </table>
     </div>
@@ -755,7 +751,7 @@
                 <a href="/attach_role_group/{{ qset.id }}/" class="button tiny primary" style="margin:0;">
                     <i class="fa fa-plus-circle"></i> Attach a role group&hellip;</a>
                 {% else %}
-                <p style="color:#888;">No role groups exist yet. <a href="/role_groups/">Create one</a>.</p>
+                <p style="color:#888;">You have no role groups yet. <a href="/role_groups/">Create one</a>.</p>
                 {% endif %}
             </div>
         {% endif %}
@@ -936,7 +932,7 @@
                             {% elif writer.writer.id in group_granted_ids %}
                                  <small class="member-via-group" title="This member comes from a role group; remove them from the group to revoke access.">Manage via role group</small>
                             {% elif writer.writer in editors %}
-                                 <a href="/delete_editor/{{ writer.writer.id }}" class="delete_editor" value="{{ writer.writer.id }}"  qset-id="{{ qset.id }}">Remove</a>
+                                 {% if qset|is_set_owner:user %}<a href="/delete_editor/{{ writer.writer.id }}" class="delete_editor" value="{{ writer.writer.id }}"  qset-id="{{ qset.id }}">Remove</a>{% endif %}
                             {% else %}
                                 <a href="/delete_writer/{{ writer.writer.id }}" class="delete_writer" value="{{ writer.writer.id }}"  qset-id="{{ qset.id }}">Remove</a>
                             {% endif %}
@@ -985,7 +981,6 @@
                         </tr>
                     </thead>
                     <tbody>
-                    {% autoescape off %}
                         {% for tossup in tossups %}
                         <tr>
                             <td>{{ tossup.author|escape }}</td>
@@ -1004,7 +999,6 @@
                             <td>{{ tossup|tossup_last_comment_date|to_short_datetime }}</td>
                         </tr>
                         {% endfor %}
-                    {% endautoescape %}
                     </tbody>
                 </table>
             </div>
@@ -1031,7 +1025,6 @@
                         </tr>
                     </thead>
                     <tbody>
-                    {% autoescape off %}
                         {% for bonus in bonuses %}
                         <tr>
                             <td>{{ bonus.author|escape }}</td>
@@ -1058,7 +1051,6 @@
                             <td>{{ bonus|bonus_last_comment_date|to_short_datetime }}</td>
                         </tr>
                         {% endfor %}
-                    {% endautoescape %}
                     </tbody>
                 </table>
                 {% endif %}
@@ -1071,7 +1063,6 @@
                 <div class="panel header radius text-center"><strong>Set-Wide Messages</strong></div>
                 <div class="row">
                     <div class="small-6 columns end comments">
-                        {% autoescape off %}
                             {% get_comment_list for qset as comment_list %}
                             {% for comment in comment_list %}
                                 {% if not comment.is_removed %}
@@ -1081,7 +1072,6 @@
                                     {% endif %}
                                 {% endif %}
                             {% endfor %}
-                        {% endautoescape %}
 
                         {% if role == "editor" and comment_count == 0 %}
                         <div>Note: This section will be hidden for writers until a comment is added.</div>

@@ -2210,7 +2210,7 @@ class Tossup (CoCreditMixin, models.Model):
             output = output + "<p>" + text_html + "<br />"
             output = output + "ANSWER: " + get_formatted_question_html(self.tossup_answer, True, True, False, False, guidesRequireQuotes=quoted) + "</p>"
         if (include_category and self.category is not None):
-            output = output + "<p><strong>Category:</strong> " + str(self.category) + "</p>"
+            output = output + "<p><strong>Category:</strong> " + label_html(self.category) + "</p>"
         else:
             output = output
 
@@ -2580,7 +2580,7 @@ class Bonus(CoCreditMixin, models.Model):
         if fancy:
             output = self._fancy_parts_html(quoted)
             if include_category and self.category is not None:
-                output = output + "<p><strong>Category:</strong> " + str(self.category) + "</p>"
+                output = output + "<p><strong>Category:</strong> " + label_html(self.category) + "</p>"
             if include_character_count:
                 limit = (self.question_set.max_vhsl_bonus_length
                          if self.get_bonus_type() == VHSL_BONUS
@@ -2598,7 +2598,7 @@ class Bonus(CoCreditMixin, models.Model):
             output = output + "ANSWER: " + get_formatted_question_html(self.part3_answer, True, True, False, False, guidesRequireQuotes=quoted) + "</p>"
 
             if (include_category and self.category is not None):
-                output = output + "<p><strong>Category:</strong> " + str(self.category) + "</p>"
+                output = output + "<p><strong>Category:</strong> " + label_html(self.category) + "</p>"
 
             if (include_character_count):
                 char_count = self.character_count()
@@ -2615,7 +2615,7 @@ class Bonus(CoCreditMixin, models.Model):
             output = output + "ANSWER: " + get_formatted_question_html(self.part1_answer, True, True, False, False, guidesRequireQuotes=quoted) + "</p>"
 
             if (include_category and self.category is not None):
-                output = output + "<p><strong>Category:</strong> " + str(self.category) + "</p>"
+                output = output + "<p><strong>Category:</strong> " + label_html(self.category) + "</p>"
 
             if (include_character_count):
                 char_count = self.character_count()
@@ -2800,7 +2800,7 @@ class TossupHistory(models.Model):
         # it a stored version reads as though the answer were another sentence
         # of the stem. (BonusHistory always labelled its parts.)
         output = output + "ANSWER: " + get_formatted_question_html(self.tossup_answer, True, True, False, False) + "<br />"
-        output = output + "Changed by " + str(self.changer) + " on " + str(self.change_date) + "</p>"
+        output = output + "Changed by " + label_html(self.changer) + " on " + str(self.change_date) + "</p>"
         return output
 
 class BonusHistory(models.Model):
@@ -2833,7 +2833,7 @@ class BonusHistory(models.Model):
             output = output + "<p>" + get_formatted_question_html(self.part1_text, False, True, False, False) + "<br />"
             output = output + "ANSWER: " + get_formatted_question_html(self.part1_answer, True, True, False, False) + "<br />"
 
-        output = output + "Changed by <strong>" + str(self.changer) + "</strong> on <strong>" + str(self.change_date) + "</strong></p>"
+        output = output + "Changed by <strong>" + label_html(self.changer) + "</strong> on <strong>" + str(self.change_date) + "</strong></p>"
         return output
 
     def __str__(self):
@@ -3217,10 +3217,15 @@ class SuggestionFeedback(models.Model):
 class DiscordCommentRef(models.Model):
     """Links a comment created by the Discord bot to the external id it was sent
     with, so the same comment isn't posted twice on retries/re-syncs."""
-    external_id = models.CharField(max_length=200, unique=True, db_index=True)
+    external_id = models.CharField(max_length=200, db_index=True)
     comment = models.OneToOneField('django_comments.Comment', on_delete=models.CASCADE,
                                    related_name='discord_ref')
     question_set = models.ForeignKey(QuestionSet, on_delete=models.CASCADE)
+
+    class Meta:
+        # Ids are the sending bot's own, so two sets may use the same one.
+        constraints = [models.UniqueConstraint(fields=['question_set', 'external_id'],
+                                               name='unique_discord_comment_per_set')]
 
     def __str__(self):
         return 'Discord comment {0!s}'.format(self.external_id)

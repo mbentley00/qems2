@@ -14,8 +14,8 @@ as `"/edit_tossup/"|add:q.id`, which reads like concatenation but returns "" --
 `add` tries integer addition first, and string + int fails both ways -- so every
 question on the page linked to nowhere.
 
-The caller is inside {% autoescape off %} because the previews are rendered
-markup, so anything here that is a writer's own words escapes explicitly.
+The preview and answer filters return safe HTML; everything else is escaped as
+usual.
 {% endcomment %}
 {% load filters %}
 {% for col in columns %}

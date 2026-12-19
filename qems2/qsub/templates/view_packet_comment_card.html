@@ -18,7 +18,7 @@
         <div class="doc-comment-author">{{ c.user }} <span class="doc-comment-date">{{ c.date|date:"m/d/y H:i" }}</span>
             <span class="doc-resolved-badge"{% if not c.resolved %} style="display:none;"{% endif %}><i class="fa fa-check"></i> Resolved</span>
         </div>
-        {% autoescape off %}<div class="doc-comment-text" data-raw="{{ c.text|escape }}"><span class="comment-strikeable" data-comment-id="{{ c.id }}">{{ c.text|safe|comment_html|linebreaks }}</span></div>{% endautoescape %}
+        <div class="doc-comment-text" data-raw="{{ c.text|escape }}"><span class="comment-strikeable" data-comment-id="{{ c.id }}">{{ c.text|safe|comment_html|linebreaks }}</span></div>
         {% if not read_only %}
         <div class="doc-comment-actions">
             <a href="#" class="doc-c-reply" title="Reply to this comment">Reply</a>
@@ -31,7 +31,7 @@
         {% for r in c.replies %}
         <div class="doc-comment doc-comment-reply" data-comment-id="{{ r.id }}">
             <div class="doc-comment-author"><i class="fa fa-reply"></i> {{ r.user }} <span class="doc-comment-date">{{ r.date|date:"m/d/y H:i" }}</span></div>
-            {% autoescape off %}<div class="doc-comment-text" data-raw="{{ r.text|escape }}"><span class="comment-strikeable" data-comment-id="{{ r.id }}">{{ r.text|safe|comment_html|linebreaks }}</span></div>{% endautoescape %}
+            <div class="doc-comment-text" data-raw="{{ r.text|escape }}"><span class="comment-strikeable" data-comment-id="{{ r.id }}">{{ r.text|safe|comment_html|linebreaks }}</span></div>
             {% if not read_only %}
             <div class="doc-comment-actions">
                 {% if r.can_edit %}<a href="#" class="doc-c-edit" title="Edit your reply">Edit</a>{% endif %}

@@ -156,7 +156,7 @@ which question is wrong, this tells you what the whole set still owes.
 {% for r in results %}
 <div class="sc-q">
     <div class="sc-q-head">
-        <a href="{{ r.edit_url }}" target="_blank" rel="noopener" class="sc-ans">{% autoescape off %}{{ r.label|escape }}{% endautoescape %}</a>
+        <a href="{{ r.edit_url }}" target="_blank" rel="noopener" class="sc-ans">{{ r.label|escape }}</a>
         <span class="sc-loc">{% if r.type == 'tossup' %}Tossup{% else %}Bonus{% endif %}{% if r.packet %} · {{ r.packet }} #{{ r.number }}{% endif %}</span>
     </div>
     <ul class="sc-issues">
@@ -166,7 +166,7 @@ which question is wrong, this tells you what the whole set still owes.
             data-describe="{{ i.describe }}" data-dscope="{{ i.dismissed_scope }}"
             data-fixable="{% if i.fixable %}1{% else %}0{% endif %}">
             {% if not i.dismissed %}<input type="checkbox" class="issue-check" autocomplete="off" title="Select for a bulk action">{% endif %}
-            <span class="style-issue-msg">{% if i.message_html %}{% autoescape off %}{{ i.message_html }}{% endautoescape %}{% else %}{{ i.message }}{% endif %}</span>
+            <span class="style-issue-msg">{% if i.message_html %}{{ i.message_html|safe }}{% else %}{{ i.message }}{% endif %}</span>
             <span class="style-issue-actions">
                 {% if i.dismissed %}
                     <a class="style-action sc-link" data-action="restore" title="Restore this issue">undo</a>

@@ -4,11 +4,9 @@ screen, before anything is saved. Context: issues (style_checker dicts),
 dups (saved questions sharing an answer) and repeats (other questions in this
 same batch sharing one), any of which may be empty.
 
-Rendered with autoescape forced on: the caller loops inside {% autoescape off %}
-so the raw question markup passes through, and a check message quotes the
-writer's own text back at them.
+A check message quotes the writer's own text back at them, so it is escaped;
+the *_html values are escaped where they are built.
 {% endcomment %}
-{% autoescape on %}
 {% if issues or dups or repeats %}
 <div class="tq-checks">
     {% if issues %}
@@ -50,4 +48,3 @@ writer's own text back at them.
     {% endif %}
 </div>
 {% endif %}
-{% endautoescape %}

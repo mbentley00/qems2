@@ -20,20 +20,16 @@
     <p>Question set: {{ qset }}</p>
 
     <h3>Tossups to change:</h3>
-    {% autoescape off %}
         {% for tossup in tossups %}
             <p>{{ tossup.tossup_answer|safe|preview|answer_html }}</p>
             <input type="hidden" name="tossup-id-{{ forloop.counter0 }}" value="{{ tossup.id }}" />
         {% endfor %}
-    {% endautoescape %}
 
     <h3>Bonuses to change:</h3>
-    {% autoescape off %}
         {% for bonus in bonuses %}
             <p>{{ bonus|bonus_answers }}</p>
             <input type="hidden" name="bonus-id-{{ forloop.counter0 }}" value="{{ bonus.id }}" />
         {% endfor %}
-    {% endautoescape %}
 
     <h3>Assign new set:</h3>
     <select name="new-set">

@@ -13,7 +13,7 @@ list per group (ANSWER / or / accept / prompt on / reject), then the note.
         <dt class="sa-fancy-{{ group.key }}">{{ group.label }}:</dt>
         <dd class="sa-fancy-{{ group.key }}"><ul>
             {% for item in group.items %}
-            <li>{% autoescape off %}{{ item.text|force_escape|answer_html }}{% endautoescape %}{% for kind, words in item.mods %}<span class="sa-fancy-directive"> {{ kind }}</span>{% if words %} <span class="sa-fancy-quote">&ldquo;{{ words }}&rdquo;</span>{% endif %}{% endfor %}</li>
+            <li>{{ item.text|force_escape|answer_html }}{% for kind, words in item.mods %}<span class="sa-fancy-directive"> {{ kind }}</span>{% if words %} <span class="sa-fancy-quote">&ldquo;{{ words }}&rdquo;</span>{% endif %}{% endfor %}</li>
             {% endfor %}
         </ul></dd>
         {% endfor %}

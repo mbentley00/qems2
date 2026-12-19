@@ -33,7 +33,6 @@ Reload without ?new=1 and it's gone — the sidebar panel is the ongoing view.
     <div class="nq-section">
         <div class="nq-section-title">Repeat check &mdash; this answer also appears on {{ new_checks.dup_matches|length }} other question{{ new_checks.dup_matches|length|pluralize }}</div>
         <ul class="nq-list dup-capped">
-            {% autoescape off %}
             {% for m in new_checks.dup_matches %}
             <li class="nq-sev-warning">
                 {% if m.type == 'tossup' %}
@@ -41,11 +40,10 @@ Reload without ?new=1 and it's gone — the sidebar panel is the ongoing view.
                 {% else %}
                     <a href="/edit_bonus/{{ m.id }}/" target="_blank" rel="noopener">Bonus {{ m.part_label }}</a>
                 {% endif %}
-                &mdash; <strong>{{ m.answer_html }}</strong>
+                &mdash; <strong>{{ m.answer_html|safe }}</strong>
                 <small>({{ m.category_str|default:"uncategorized" }}{% if m.packet %}, {{ m.packet }}{% endif %} &mdash; {{ m.author|escape }})</small>
             </li>
             {% endfor %}
-            {% endautoescape %}
         </ul>
         {% include "_dup_more.html" with total=new_checks.dup_matches|length %}
     </div>

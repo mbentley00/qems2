@@ -10,6 +10,7 @@ from django.shortcuts import render, get_object_or_404
 from qems2.qsub import category_merge as cm
 from qems2.qsub import distribution_lines as dl
 from qems2.qsub.models import QuestionSet
+from qems2.qsub.utils import safe_next_url
 
 
 @login_required
@@ -21,9 +22,8 @@ def merge_category(request, qset_id):
                                                 'message_class': 'alert-box alert'})
     raw = request.POST.get('path') if request.method == 'POST' else request.GET.get('path')
     source = dl.path_parts(raw)
-    back = request.POST.get('next') or request.GET.get('next') or '/category_overview/{0}/'.format(qset.id)
-    if not back.startswith('/'):
-        back = '/category_overview/{0}/'.format(qset.id)
+    back = safe_next_url(request, request.POST.get('next') or request.GET.get('next'),
+                         '/category_overview/{0}/'.format(qset.id))
     targets = cm.merge_targets(qset, source) if len(source) > 1 else []
     if not targets or not cm.branch(qset, source):
         messages.error(request, 'Pick a sub-category to merge.')

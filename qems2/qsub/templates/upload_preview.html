@@ -22,50 +22,50 @@
     <div class="small-8 small-centered columns">
         <h3>Uploaded Tossups</h3>
         {% for tossup in tossups %}
-        <p>{{ tossup.question|safe }}<br />
-           {{ tossup.answer|safe }}</p>
+        <p>{{ tossup.question }}<br />
+           {{ tossup.answer }}</p>
         <textarea name="tossup-text-{{ forloop.counter0 }}" style="display: none">
-            {{ tossup.question|safe }}
+            {{ tossup.question }}
         </textarea>
         <textarea name="tossup-answer-{{ forloop.counter0 }}" style="display: none">
-            {{ tossup.answer|safe }}
+            {{ tossup.answer }}
         </textarea>
 
         {% endfor %}
         <h3>Uploaded Bonuses</h3>
         {% for bonus in bonuses %}
-        <p>{{ bonus.leadin|safe }}<br>
+        <p>{{ bonus.leadin }}<br>
             [{{ bonus.values.0 }}]
-            {{ bonus.parts.0|safe }}<br>
-            {{ bonus.answers.0|safe }}<br>
+            {{ bonus.parts.0 }}<br>
+            {{ bonus.answers.0 }}<br>
             [{{ bonus.values.1 }}]
-            {{ bonus.parts.1|safe }}<br>
-            {{ bonus.answers.1|safe }}<br>
+            {{ bonus.parts.1 }}<br>
+            {{ bonus.answers.1 }}<br>
             [{{ bonus.values.2 }}]
-            {{ bonus.parts.2|safe }}<br>
-            {{ bonus.answers.2|safe }}<br>
+            {{ bonus.parts.2 }}<br>
+            {{ bonus.answers.2 }}<br>
         </p>
 
         <textarea name="bonus-leadin-{{ forloop.counter0 }}" style="display: none">
-            {{ bonus.leadin|safe }}
+            {{ bonus.leadin }}
         </textarea>
         <textarea name="bonus-part1-{{ forloop.counter0 }}" style="display: none">
-            {{ bonus.parts.0|safe }}
+            {{ bonus.parts.0 }}
         </textarea>
         <textarea name="bonus-answer1-{{ forloop.counter0 }}" style="display: none">
-            {{ bonus.answers.0|safe }}
+            {{ bonus.answers.0 }}
         </textarea>
         <textarea name="bonus-part2-{{ forloop.counter0 }}" style="display: none">
-            {{ bonus.parts.1|safe }}
+            {{ bonus.parts.1 }}
         </textarea>
         <textarea name="bonus-answer2-{{ forloop.counter0 }}" style="display: none">
-            {{ bonus.answers.1|safe }}
+            {{ bonus.answers.1 }}
         </textarea>
         <textarea name="bonus-part3-{{ forloop.counter0 }}" style="display: none">
-            {{ bonus.parts.2|safe }}
+            {{ bonus.parts.2 }}
         </textarea>
         <textarea name="bonus-answer3-{{ forloop.counter0 }}" style="display: none">
-            {{ bonus.answers.2|safe }}
+            {{ bonus.answers.2 }}
         </textarea>
 
         {% endfor %}

@@ -2,8 +2,13 @@ from __future__ import unicode_literals
 
 import re
 
+from urllib.parse import urlsplit
+
 from bs4 import BeautifulSoup
+from bs4.element import PreformattedString
 from django.utils.encoding import smart_str
+from django.utils.html import escape
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import mark_safe
 import html as html_module
 import unicodedata
@@ -71,25 +76,52 @@ def remove_new_lines(line):
     return line.replace("\n", "").replace("\r", "")
 
 def sanitize_html(html, allowed_tags=DEFAULT_ALLOWED_TAGS):
-    soup = BeautifulSoup(html)
+    """`html` with only `allowed_tags` left in it, none of them carrying an
+    attribute. Any other tag goes and its text stays, except for elements whose
+    text is code. A span styled as underline or italic becomes the tag for it."""
+    soup = BeautifulSoup(html or '', 'html.parser')
+    for node in soup.find_all(string=lambda s: isinstance(s, PreformattedString)):
+        node.extract()          # comments, doctypes, CDATA
+    for tag in soup.find_all(['script', 'style', 'template', 'iframe', 'object', 'svg', 'math']):
+        tag.decompose()
     for tag in soup.find_all(True):
         if tag.name == 'span':
-            new_tag = None
-            try:
-                if tag['style'].find('text-decoration: underline') > -1:
-                    new_tag = soup.new_tag('u')
-                elif tag['style'].find('text-decoration: italic') > -1:
-                    new_tag = soup.new_tag('em')
+            style = tag.get('style') or ''
+            if 'text-decoration: underline' in style:
+                tag.name = 'u'
+            elif 'text-decoration: italic' in style or 'font-style: italic' in style:
+                tag.name = 'em'
+        tag.attrs = {}
+        if tag.name not in allowed_tags:
+            tag.unwrap()
+    return soup.decode_contents()
 
-                if new_tag is not None:
-                    new_tag.contents = tag.contents
-                    tag.replace_with(new_tag)
-            except KeyError as ex:
-                pass
-        elif tag.name not in allowed_tags:
-            tag.hidden = True
 
-    return soup.renderContents()
+def safe_next_url(request, url, default):
+    """`url` if it stays on this site, else `default`. "//evil.com" starts
+    with a slash and still leaves."""
+    url = (url or '').strip()
+    if url and url_has_allowed_host_and_scheme(url, allowed_hosts={request.get_host()},
+                                               require_https=request.is_secure()):
+        return url
+    return default
+
+
+def http_url(url):
+    """`url` if it is an ordinary web address, else ''. Anything else in an
+    href (javascript:, data:) is code that runs when the link is clicked."""
+    url = (url or '').strip()
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ''
+    return url if parts.scheme.lower() in ('http', 'https') and parts.netloc else ''
+
+
+def label_html(value):
+    """A name (a category, a person) as text inside HTML. Some imported names
+    hold entities already; those are decoded first so they show as characters."""
+    return str(escape(html_module.unescape(str(value))))
 
 def strip_markup(html):
     """The text of `html` with any HTML tags removed.
@@ -174,9 +206,8 @@ def preview(text):
         return text
     
     if (len(text) > 81):
-        return mark_safe(text[0:81] + '...')
-    else:
-        return mark_safe(text)    
+        return text[0:81] + '...'
+    return str(text)
 
 _HTML_TOKEN_RE = re.compile(r'(<[^>]*>)|(&#?\w+;)|([^<&]+|&)')
 _VOID_TAGS = {'br', 'hr', 'img', 'input', 'wbr'}
@@ -523,6 +554,13 @@ def get_formatted_question_html(line, allowUnderlines, allowParens, allowNewLine
                     else:
                         output += u"</b></u>"
                         underlineFlag = False
+            elif c == u"<":
+                # QEMS markup is never a tag, so an angle bracket in the text
+                # is one the reader should see. "&" is left alone: older text
+                # holds entities, and an ampersand can't open a tag.
+                output += u"&lt;"
+            elif c == u">":
+                output += u"&gt;"
             else:
                 output += c
         secondPreviousChar = previousChar

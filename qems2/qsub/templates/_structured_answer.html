@@ -76,6 +76,6 @@ the filled rows, which structured_answer.js clones for "+ add".
     {% endcomment %}
     <div class="sa-preview" aria-live="polite">
         <span class="sa-preview-label">Reads as</span>
-        <span class="sa-preview-text">{% autoescape off %}{{ line|answer_html }}{% endautoescape %}</span>
+        <span class="sa-preview-text">{{ line|answer_html }}</span>
     </div>
 </div>

@@ -36,7 +36,7 @@
             {% if tossup_errors %}
             {% for tu_error in tossup_errors %}
             <div class="alert alert-danger">
-                {{ tu_error|safe }}
+                {{ tu_error }}
             </div>
             {% endfor %}
             {% endif %}
@@ -44,7 +44,7 @@
             {% if bonus_errors %}
             {% for bs_error in bonus_errors %}
             <div class="alert alert-danger">
-                {{ bs_error|safe }}
+                {{ bs_error }}
             </div>
             {% endfor %}
             {% endif %}
@@ -57,17 +57,16 @@
             {% endif %}
 
             <h4>Submitted Tossups</h4>
-            {% autoescape off %}
                 {% for tossup in tossups %}
                 <p>{{ tossup.tossup_text|safe|question_html }}<br>
                     {{ tossup.tossup_answer|safe|answer_html }}
                     {% if tossup.category %}
-                        &#123;{{ tossup.category|safe}}&#125;
+                        &#123;{{ tossup.category }}&#125;
                     {% else %}
                         <span class="label alert">no category</span>
                         {% include "_tq_category_picker.html" with prefix="tossup" idx=forloop.counter0 %}
                     {% endif %}<br>
-                    Type: {{ tossup.question_type|safe}}
+                    Type: {{ tossup.question_type }}
                 </p>
                 {% if tossup.structured_preview %}{% include "_structure_preview.html" with preview=tossup.structured_preview %}{% endif %}
                 {# Always present, even when empty: a category chosen above fills it in. #}
@@ -77,13 +76,11 @@
                 {% include "_preview_checks.html" with issues=tossup.style_issues dups=tossup.dup_matches repeats=tossup.batch_repeats %}
                 <input type="hidden" name="tossup-text-{{ forloop.counter0 }}" value="{{ tossup.tossup_text|force_escape }}">
                 <input type="hidden" name="tossup-answer-{{ forloop.counter0 }}" value="{{ tossup.tossup_answer|force_escape }}">
-                {% if tossup.category %}<input type="hidden" name="tossup-category-{{ forloop.counter0 }}" value="{{ tossup.category|force_escape|escape }}">{% endif %}
+                {% if tossup.category %}<input type="hidden" name="tossup-category-{{ forloop.counter0 }}" value="{{ tossup.category|force_escape }}">{% endif %}
                 <input type="hidden" name="tossup-type-{{ forloop.counter0 }}" value="{{ tossup.question_type|force_escape }}">
                 {% endfor %}
-            {% endautoescape %}
 
             <h4>Submitted Bonuses</h4>
-            {% autoescape off %}
                 {% for bonus in bonuses %}
                 {{ bonus|bonus_html_verbose }}
                 {% if not bonus.category %}<p><span class="label alert">no category</span>
@@ -96,7 +93,7 @@
                 </div>
                 {% include "_preview_checks.html" with issues=bonus.style_issues dups=bonus.dup_matches repeats=bonus.batch_repeats %}
                 <input type="hidden" name="bonus-leadin-{{ forloop.counter0 }}" value="{{ bonus.leadin|force_escape }}">
-                {% if bonus.category %}<input type="hidden" name="bonus-category-{{ forloop.counter0 }}" value="{{ bonus.category|force_escape|escape }}">{% endif %}
+                {% if bonus.category %}<input type="hidden" name="bonus-category-{{ forloop.counter0 }}" value="{{ bonus.category|force_escape }}">{% endif %}
                 <input type="hidden" name="bonus-type-{{ forloop.counter0 }}" value="{{ bonus.question_type|force_escape }}">
                 <input type="hidden" name="bonus-part1-{{ forloop.counter0 }}" value="{{ bonus.part1_text|force_escape }}">
                 <input type="hidden" name="bonus-answer1-{{ forloop.counter0 }}" value="{{ bonus.part1_answer|force_escape }}">
@@ -109,7 +106,6 @@
                 <input type="hidden" name="bonus-difficulty3-{{ forloop.counter0 }}" value="{{ bonus.part3_difficulty|force_escape }}">
 
                 {% endfor %}
-            {% endautoescape %}
 
             <input type="hidden" name="num-tossups" value="{{ tossups|length }}" />
             <input type="hidden" name="num-bonuses" value="{{ bonuses|length }}" />

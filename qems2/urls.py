@@ -137,8 +137,6 @@ urlpatterns = [
     re_path(r'^distribution_template/(?P<fmt>xlsx|csv)/$', distribution_template),
     re_path(r'^edit_distribution/(?P<dist_id>[0-9]+)/$', edit_distribution),
     re_path(r'^edit_distribution/$', edit_distribution),
-    re_path(r'^edit_tiebreak/(?P<dist_id>[0-9]+)/$', edit_tiebreak),
-    re_path(r'^edit_tiebreak/$', edit_tiebreak),
     re_path(r'^edit_set_distribution/(?P<qset_id>[0-9]+)/$', edit_set_distribution),
     re_path(r'^edit_set_tiebreak/(?P<qset_id>[0-9]+)/$', edit_set_tiebreak),
     re_path(r'^add_tossups/(?P<qset_id>[0-9]+)/$', add_tossups),

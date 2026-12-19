@@ -19,9 +19,7 @@
 {% endif %}
 
 {% if tossup %}
-    {% autoescape off %}
         {{ tossup|tossup_html }}
-    {% endautoescape %}
     <form action="" method="post">
         {% csrf_token %}
         {% for field in form.visible_fields %}

@@ -35,7 +35,6 @@
                 </tr>
             </thead>
             <tbody>
-            {% autoescape off %}
                 {% for tossup in tossups %}
                 <tr>
                     <td>{{ tossup.author|escape }}</td>
@@ -54,7 +53,6 @@
                     <td>{{ tossup|tossup_last_comment_date|to_short_datetime }}</td>
                 </tr>
                 {% endfor %}
-            {% endautoescape %}
             </tbody>
         </table>
     </div>
@@ -80,7 +78,6 @@
                 </tr>
             </thead>
             <tbody>
-            {% autoescape off %}
                 {% for bonus in bonuses %}
                 <tr>
                     <td>{{ bonus.author|escape }}</td>
@@ -99,7 +96,6 @@
                     <td>{{ bonus|bonus_last_comment_date|to_short_datetime }}</td>
                 </tr>
                 {% endfor %}
-            {% endautoescape %}
             </tbody>
         </table>
     </div>

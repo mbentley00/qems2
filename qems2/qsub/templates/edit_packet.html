@@ -166,7 +166,6 @@ Plain text: it is read out or read off the page as it is written.
                 </tr>
             </thead>
             <tbody>
-            {% autoescape off %}
                 {% for tossup in tossups %}
                 <tr class="tossup-row" id="tossup-order-{{ tossup.id }}" value="{% if tossup.question_number %}{{ tossup.question_number }}{% endif %}" tossup-id="{{ tossup.id }}">
                     <td>{% if tossup.question_number %}{{ tossup.question_number }}{% endif %}</td>
@@ -189,7 +188,6 @@ Plain text: it is read out or read off the page as it is written.
                     <td>{{ tossup|tossup_last_comment_date|date:"m/d/y h:i" }}</td>
                 </tr>
                 {% endfor %}
-            {% endautoescape %}
             </tbody>
         </table>
     </div>
@@ -216,7 +214,6 @@ Plain text: it is read out or read off the page as it is written.
                 </tr>
             </thead>
             <tbody>
-            {% autoescape off %}
                 {% for bonus in bonuses %}
                 <tr id="bonus-order-{{ bonus.id }}" value="{% if bonus.question_number %}{{ bonus.question_number }}{% endif %}" bonus-id="{{ bonus.id }}">
                     <td>{% if bonus.question_number %}{{ bonus.question_number }}{% endif %}</td>
@@ -242,7 +239,6 @@ Plain text: it is read out or read off the page as it is written.
                     <td>{{ bonus|bonus_last_comment_date|date:"m/d/y h:i" }}</td>
                 </tr>
                 {% endfor %}
-            {% endautoescape %}
             </tbody>
         </table>
     </div>

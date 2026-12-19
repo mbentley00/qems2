@@ -28,7 +28,6 @@
 <table class="table-striped table-hover" style="width:100%;">
     <thead><tr><th style="width:16%;">When</th><th style="width:16%;">From</th><th>Comment</th><th style="width:10%;"></th></tr></thead>
     <tbody>
-    {% autoescape off %}
     {% for m in mention_items %}
         <tr>
             <td>{{ m.date|to_short_datetime }}</td>
@@ -37,7 +36,6 @@
             <td><a href="{{ m.edit_url }}" class="button tiny secondary" style="margin-bottom:0;">View {{ m.qtype }}</a></td>
         </tr>
     {% endfor %}
-    {% endautoescape %}
     </tbody>
 </table>
 {% endif %}
@@ -49,7 +47,6 @@
 <table class="table-striped table-hover" style="width:100%;">
     <thead><tr><th style="width:14%;">When</th><th style="width:14%;">Changed by</th><th style="width:26%;">Question</th><th>What changed</th><th style="width:12%;">Your role</th><th style="width:10%;"></th></tr></thead>
     <tbody>
-    {% autoescape off %}
     {% for c in change_items %}
         <tr>
             <td>{{ c.date|to_short_datetime }}</td>
@@ -60,7 +57,6 @@
             <td><a href="{{ c.edit_url }}" class="button tiny secondary" style="margin-bottom:0;">View {{ c.qtype }}</a></td>
         </tr>
     {% endfor %}
-    {% endautoescape %}
     </tbody>
 </table>
 {% endif %}
@@ -81,7 +77,6 @@
 <table class="table-striped table-hover" style="width:100%;">
     <thead><tr><th style="width:14%;">When</th><th style="width:14%;">By</th><th style="width:24%;">Question</th><th style="width:14%;">Category</th><th>What changed</th><th style="width:10%;"></th></tr></thead>
     <tbody>
-    {% autoescape off %}
     {% for c in category_items %}
         <tr>
             <td>{{ c.date|to_short_datetime }}</td>
@@ -92,7 +87,6 @@
             <td><a href="{{ c.edit_url }}" class="button tiny secondary" style="margin-bottom:0;">View {{ c.qtype }}</a></td>
         </tr>
     {% endfor %}
-    {% endautoescape %}
     </tbody>
 </table>
 {% endif %}

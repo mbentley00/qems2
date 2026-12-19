@@ -89,7 +89,6 @@ it off.
                 </tr>
             </thead>
             <tbody>
-                {% autoescape off %}
                 {% for entry in group.entries %}
                     <tr>
                         <td>
@@ -100,13 +99,12 @@ it off.
                             {% endif %}
                         </td>
                         {% if has_packets %}<td>{{ entry.packet }}</td>{% endif %}
-                        <td>{{ entry.answer_html }}</td>
+                        <td>{{ entry.answer_html|safe }}</td>
                         <td>{{ entry.category_str }}</td>
                         <td>{{ entry.author|escape }}</td>
-                        <td class="dc-preview">{{ entry.preview_html }}</td>
+                        <td class="dc-preview">{{ entry.preview_html|safe }}</td>
                     </tr>
                 {% endfor %}
-                {% endautoescape %}
             </tbody>
         </table>
         {% if group.severity == 'critical' %}
@@ -152,7 +150,6 @@ it off.
                 </tr>
             </thead>
             <tbody>
-                {% autoescape off %}
                 {% for entry in group.entries %}
                     <tr>
                         <td>
@@ -163,13 +160,12 @@ it off.
                             {% endif %}
                         </td>
                         {% if has_packets %}<td>{{ entry.location }}</td>{% endif %}
-                        <td>{{ entry.answer_html }}</td>
+                        <td>{{ entry.answer_html|safe }}</td>
                         <td>{{ entry.category_str }}</td>
                         <td>{{ entry.author|escape }}</td>
-                        <td class="dc-preview">{{ entry.preview_html }}</td>
+                        <td class="dc-preview">{{ entry.preview_html|safe }}</td>
                     </tr>
                 {% endfor %}
-                {% endautoescape %}
             </tbody>
         </table>
     </div>

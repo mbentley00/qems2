@@ -22,12 +22,10 @@
 {% else %}
 <h3 class="page-header">Edit Bonus</h3>
 {% endif %}
-{% autoescape off %}
     {% if message %}
         <div class="{{ message_class }}">{{ message }}</div>
     {% endif %}
     {% include "_dup_warning.html" %}
-{% endautoescape %}
 {# One-time style/repeat report when arriving straight from creating the question. #}
 {% include "_new_question_checks.html" %}
 {% if bonus and not dup_matches and not new_checks %}
@@ -48,7 +46,6 @@ button in the question panel brings it back.
     question gets this and no tabs.
     {% endcomment %}
     <div class="qpane" data-pane="read"{% if form %} hidden{% endif %}>
-    {% autoescape off %}
         <p class="qpane-note" hidden>This is the last saved version. Save to see your changes here.</p>
         <div class="panel question radius">
         <div class="anchor-region" data-question-type="bonus" data-question-id="{{ bonus.id }}">
@@ -66,7 +63,6 @@ button in the question panel brings it back.
             {% endif %}
             <p class="qmeta-lastmod"><strong>Last modified:</strong> {{ bonus.last_changed_date }}</p>
         </div>
-    {% endautoescape %}
     </div>
 {% endif %}
 <form action="" method="post" class="clearfix" id="edit-bonus"{% if request.method == "POST" and not read_only and 'warning' in message_class %} data-unsaved{% endif %}>

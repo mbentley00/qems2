@@ -6,8 +6,8 @@ from django.utils.translation import gettext, gettext_lazy as _
 from django.db.models import Q
 
 class RegistrationFormWithName(forms.Form):
-    first_name = forms.CharField(max_length=200)
-    last_name = forms.CharField(max_length=200)
+    first_name = forms.CharField(max_length=150)
+    last_name = forms.CharField(max_length=150)
 
     def signup(self, request, user):
         user.first_name = self.cleaned_data['first_name']
@@ -42,14 +42,14 @@ class WriterChangeForm(forms.Form):
 
         super(WriterChangeForm, self).__init__(*args, **kwargs)
 
-        self.fields['username'] = forms.CharField(max_length=200)
-        self.fields['first_name'] = forms.CharField(max_length=200)
-        self.fields['last_name'] = forms.CharField(max_length=200)
+        # Shown, never taken from the page.
+        self.fields['username'] = forms.CharField(required=False, disabled=True)
+        self.fields['first_name'] = forms.CharField(max_length=150)
+        self.fields['last_name'] = forms.CharField(max_length=150)
         self.fields['email'] = forms.EmailField(max_length=200)
         self.fields['send_mail_on_comments'] = forms.BooleanField(required=False)
         self.fields['search_in_new_tab'] = forms.BooleanField(required=False)
 
-        self.fields['username'].widget.attrs.update({'readonly': 'readonly'})
 
 class QuestionSetForm(forms.ModelForm):
 
@@ -117,16 +117,23 @@ class QuestionSetForm(forms.ModelForm):
 
         An absent input is indistinguishable from an emptied one, so the
         owner's form carries a marker field saying the input was on the page.
-        Without it an editor saving the settings would wipe what it holds."""
+        Without it an editor saving the settings would wipe what it holds. The
+        marker alone isn't permission: anyone can post it (see _from_owner)."""
         return getattr(self.instance, name, '')
 
+    def _from_owner(self, marker):
+        """Whether the owner's version of the page sent this, going by who is
+        saving. A set being created has no owner yet but its creator."""
+        return bool(self.data.get(marker)) and (
+            not self.instance.pk or self.instance.is_owner(self._writer))
+
     def clean_packet_credits(self):
-        if not self.data.get('credits_shown'):
+        if not self._from_owner('credits_shown'):
             return self._owner_only_field('packet_credits')
         return self.cleaned_data.get('packet_credits', '')
 
     def clean_first_packet_credits(self):
-        if not self.data.get('credits_shown'):
+        if not self._from_owner('credits_shown'):
             return self._owner_only_field('first_packet_credits')
         return self.cleaned_data.get('first_packet_credits', '')
 
@@ -138,7 +145,7 @@ class QuestionSetForm(forms.ModelForm):
         unticked one, which would quietly unarchive the set the next time an
         editor saved the settings. The owner's form carries a marker field so
         the two can be told apart."""
-        if not self.data.get('archived_shown'):
+        if not self._from_owner('archived_shown'):
             return getattr(self.instance, 'archived', False)
         return self.cleaned_data.get('archived', False)
 
@@ -152,7 +159,7 @@ class QuestionSetForm(forms.ModelForm):
 
     def clean_head_edit_status(self):
         """Owner-only, like archived: no marker, no change."""
-        if not self.data.get('head_edit_shown'):
+        if not self._from_owner('head_edit_shown'):
             return getattr(self.instance, 'head_edit_status', False)
         return self.cleaned_data.get('head_edit_status', False)
 
@@ -164,6 +171,7 @@ class QuestionSetForm(forms.ModelForm):
         return value if value in allowed else ''
 
     def __init__(self, read_only=False, writer=None, *args, **kwargs):
+        self._writer = writer
         super(QuestionSetForm, self).__init__(*args, **kwargs)
 
         # Only offer the distributions this writer may use: the public ones and
@@ -210,6 +218,14 @@ class RoleAssignmentForm(forms.ModelForm):
     #categories = forms.MultipleChoiceField(widget=forms.SelectMultiple, choices=CATEGORIES)
     #can_view_others = forms.BooleanField(required=False)
     #can_edit_others = forms.BooleanField(required=False)
+
+def _editors_fields_only(form, role):
+    """Locking, marking edited and placing in a packet are an editor's. The
+    page hides them from a writer; disabled, the form ignores them if posted."""
+    if role in ('writer', 'proofreader'):
+        for name in ('locked', 'edited', 'packet'):
+            form.fields[name].disabled = True
+
 
 class TossupForm(forms.ModelForm):
 
@@ -306,6 +322,7 @@ class TossupForm(forms.ModelForm):
             self.fields['edited'].widget.attrs['readonly'] = 'readonly'
             self.fields['edited'].widget.attrs['style'] = 'display:none'
             self.fields['edited'].label = ''
+        _editors_fields_only(self, role)
 
 class BonusForm(forms.ModelForm):
 
@@ -413,6 +430,7 @@ class BonusForm(forms.ModelForm):
             self.fields['edited'].widget.attrs['readonly'] = 'readonly'
             self.fields['edited'].widget.attrs['style'] = 'display:none'
             self.fields['edited'].label = ''
+        _editors_fields_only(self, role)
 
 class DistributionForm(forms.ModelForm):
 

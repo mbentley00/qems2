@@ -41,6 +41,8 @@ from .duplicate_checker import (find_duplicates, find_internal_issues,
                                 find_topic_repeats, find_answer_matches,
                                 build_answer_index, lookup_answer_matches,
                                 normalize_answer, CRITICAL, WARNING, INFO)
+from django.utils.html import format_html
+from django.utils.http import content_disposition_header
 from django.utils.safestring import mark_safe
 from django_comments.models import Comment
 from django.db.models import Q, Max, Prefetch, Count, BooleanField
@@ -1547,7 +1549,9 @@ def edit_question_set(request, qset_id):
 
     if request.method == 'POST':
         if (qset.is_owner(user) or user in qset_editors):
-            form = QuestionSetForm(data=request.POST, writer=user)
+            # Its own copy of the set: validating writes the posted values onto it.
+            form = QuestionSetForm(data=request.POST, writer=user,
+                                   instance=QuestionSet.objects.get(id=qset_id))
             if form.is_valid():
                 qset = QuestionSet.objects.get(id=qset_id)
                 previous_distribution_id = qset.distribution_id
@@ -1737,7 +1741,7 @@ def edit_question_set(request, qset_id):
                                'new_activity': new_activity,
                                'visit_summary': visit_summary,
                                'read_only': read_only,
-                               'all_role_groups': RoleGroup.objects.all().order_by('name'),
+                               'all_role_groups': _attachable_role_groups(user),
                                'attached_role_groups': list(
                                    qset.role_group_assignments.select_related('role_group')),
                                'member_groups': member_groups,
@@ -1766,6 +1770,11 @@ def categories(request, qset_id, category_id):
     qset = QuestionSet.objects.get(id=qset_id)
     qset_editors = qset.editor.all()
     qset_writers = qset.writer.all()
+
+    if not _is_set_member(user, qset):
+        return render(request, 'failure.html',
+                      {'message': 'You are not authorized to view this set',
+                       'message_class': 'alert-box alert'})
 
     category_object = DistributionEntry.objects.get(id=category_id)
 
@@ -2285,7 +2294,9 @@ def edit_set_distribution(request, qset_id):
                 num_tossups = int(dist_form.cleaned_data['num_tossups'])
                 num_bonuses = int(dist_form.cleaned_data['num_bonuses'])
 
-                entry = SetWideDistributionEntry.objects.get(id=entry_id)
+                entry = SetWideDistributionEntry.objects.filter(id=entry_id, question_set=qset).first()
+                if entry is None:
+                    continue
                 entry.num_tossups = num_tossups
                 entry.num_bonuses = num_bonuses
                 entry.save()
@@ -2323,7 +2334,9 @@ def edit_set_tiebreak(request, qset_id):
                 num_tossups = int(dist_form.cleaned_data['num_tossups'])
                 num_bonuses = int(dist_form.cleaned_data['num_bonuses'])
 
-                entry = TieBreakDistributionEntry.objects.get(id=entry_id)
+                entry = TieBreakDistributionEntry.objects.filter(id=entry_id, question_set=qset).first()
+                if entry is None:
+                    continue
                 entry.num_tossups = num_tossups
                 entry.num_bonuses = num_bonuses
                 entry.save()
@@ -2715,22 +2728,20 @@ def pickable_writers():
 
 @login_required
 def user_search(request):
-    """Find writers by username, email, or real name for the role-group member
-    picker. Every space-separated term must match somewhere (so "Aarush Kikani"
+    """Find writers by username, real name, or exact email for the role-group
+    member picker. Addresses are never shown, nor found from a part of one. Every space-separated term must match somewhere (so "Aarush Kikani"
     matches a first + last name). Returns up to 12 as JSON."""
     q = (request.GET.get('q') or '').strip()
     results = []
     if len(q) >= 2:
         qobj = Q()
         for term in q.split():
-            qobj &= (Q(user__username__icontains=term) | Q(user__email__icontains=term) |
+            qobj &= (Q(user__username__icontains=term) | Q(user__email__iexact=term) |
                      Q(user__first_name__icontains=term) | Q(user__last_name__icontains=term))
         matches = pickable_writers().filter(qobj).order_by('user__username')[:12]
         for w in matches:
             name = '{0} {1}'.format(w.user.first_name or '', w.user.last_name or '').strip()
             label = ('{0} ({1})'.format(name, w.user.username) if name else w.user.username)
-            if w.user.email:
-                label += ' · ' + w.user.email
             results.append({'id': w.id, 'label': label, 'username': w.user.username})
     return HttpResponse(json.dumps({'results': results}), content_type='application/json')
 
@@ -2911,6 +2922,15 @@ def role_groups(request):
                   {'groups': groups, 'message': message, 'message_class': message_class, 'user': user})
 
 
+def _attachable_role_groups(user):
+    """The role groups `user` may see and attach: ones they made, run or belong
+    to. Who is in a group is private to it, as on the Role Groups page."""
+    groups = RoleGroup.objects.all()
+    if not user.user.is_superuser:
+        groups = groups.filter(Q(created_by=user) | Q(owners=user) | Q(members=user)).distinct()
+    return groups.order_by('name')
+
+
 @login_required
 def attach_role_group(request, qset_id):
     """Attach a role group to a set with a role (owner only); members gain the
@@ -2928,7 +2948,7 @@ def attach_role_group(request, qset_id):
         role = request.POST.get('role', 'writer')
         role = role if role in ('editor', 'writer') else 'writer'
         try:
-            group = RoleGroup.objects.get(id=int(request.POST.get('role_group_id', 0)))
+            group = _attachable_role_groups(user).get(id=int(request.POST.get('role_group_id', 0)))
             SetRoleGroupAssignment.objects.update_or_create(
                 question_set=qset, role_group=group, defaults={'role': role})
             reconcile_group_roles(qset)
@@ -2947,7 +2967,7 @@ def attach_role_group(request, qset_id):
     attached_ids = set(SetRoleGroupAssignment.objects
                        .filter(question_set=qset).values_list('role_group_id', flat=True))
     groups = [{'group': g, 'attached': g.id in attached_ids, 'members': list(g.members.all())}
-              for g in RoleGroup.objects.all().order_by('name')]
+              for g in _attachable_role_groups(user)]
     return render(request, 'attach_role_group.html',
                   {'qset': qset, 'groups': groups, 'user': user})
 
@@ -3239,6 +3259,10 @@ def _add_initial(user, qset, question_type_id, requested=None):
 def add_tossups(request, qset_id, packet_id=None):
     user = request.user.writer
     qset = QuestionSet.objects.get(id=qset_id)
+    # A writer's question is placed by an editor, wherever the link came from.
+    may_place = _may_edit_set(user, qset)
+    if packet_id is not None and not (may_place and qset.packet_set.filter(id=packet_id).exists()):
+        packet_id = None
     message = ''
     message_class = ''
     tossup = None
@@ -3276,12 +3300,14 @@ def add_tossups(request, qset_id, packet_id=None):
         if user in qset.editor.all() or user in qset.writer.all() or qset.is_owner(user):
             read_only = False
 
-            # The user may have set the packet ID through the POST body, so check for it there
-            if packet_id == None and 'packet' in request.POST and request.POST['packet'] != '':
-                packet_id = int(request.POST['packet'])
-            tossup_form = TossupForm(request.POST, qset_id=qset.id, packet_id=packet_id, writer=user.user.username)
+            tossup_form = TossupForm(request.POST, qset_id=qset.id, packet_id=packet_id, writer=user.user.username,
+                                     role='editor' if may_place else 'writer')
 
             if tossup_form.is_valid():
+                # The packet chosen on the page (one of this set's), or the one
+                # a writer's new question starts in.
+                chosen = tossup_form.cleaned_data.get('packet')
+                packet_id = chosen.id if chosen is not None else packet_id
                 tossup = tossup_form.save(commit=False)
                 if (tossup.author is None):
                     tossup.author = user
@@ -3355,6 +3381,10 @@ def add_tossups(request, qset_id, packet_id=None):
 def add_bonuses(request, qset_id, bonus_type, packet_id=None):
     user = request.user.writer
     qset = QuestionSet.objects.get(id=qset_id)
+    # A writer's question is placed by an editor, wherever the link came from.
+    may_place = _may_edit_set(user, qset)
+    if packet_id is not None and not (may_place and qset.packet_set.filter(id=packet_id).exists()):
+        packet_id = None
     message = ''
     message_class = ''
     read_only = True
@@ -3397,10 +3427,13 @@ def add_bonuses(request, qset_id, bonus_type, packet_id=None):
     elif request.method == 'POST':
         bonus = None
         if user in qset.editor.all() or user in qset.writer.all() or qset.is_owner(user):
-            bonus_form = BonusForm(request.POST, qset_id=qset.id, packet_id=packet_id, initial={'question_type': question_type_id}, writer=user.user.username, question_type=bonus_type)
+            bonus_form = BonusForm(request.POST, qset_id=qset.id, packet_id=packet_id, initial={'question_type': question_type_id}, writer=user.user.username, question_type=bonus_type,
+                                   role='editor' if may_place else 'writer')
             read_only = False
 
             if bonus_form.is_valid():
+                chosen = bonus_form.cleaned_data.get('packet')
+                packet_id = chosen.id if chosen is not None else packet_id
                 bonus = bonus_form.save(commit=False)
                 if (bonus.author is None):
                     bonus.author = user
@@ -3442,7 +3475,7 @@ def add_bonuses(request, qset_id, bonus_type, packet_id=None):
                     message_class = 'alert-box alert'
 
             else:
-                message = 'There was an error with the form: ' + str(bonus_form.errors)
+                message = format_html('There was an error with the form: {0}', bonus_form.errors)
                 message_class = 'alert-box alert'
 
             read_only = False
@@ -3494,10 +3527,18 @@ def _is_set_member(user, qset):
             or qset.is_proofreader(user))
 
 
-def _can_review_suggestions(user, question, qset):
-    """The question's author, or any editor/owner, may accept/reject suggestions."""
+def _is_active_author(user, qset, question):
+    """Whether `user` wrote the question and still writes for its set. Someone
+    taken off the set, or made a proofreader, keeps the credit but not the
+    question."""
     return (getattr(question, 'author_id', None) == user.id
-            or qset.is_owner(user) or user in qset.editor.all())
+            and qset.writer.filter(id=user.id).exists())
+
+
+def _can_review_suggestions(user, question, qset):
+    """Accepting a suggestion edits the question, so whoever may edit it may
+    accept or reject: editors and owners, or its author while it is unlocked."""
+    return _can_edit_question(user, qset, question)
 
 
 def _pending_suggestions(question, qtype):
@@ -3858,10 +3899,12 @@ def edit_tossup(request, tossup_id):
     read_only = True
     dup_matches = []
     role = get_role_no_owner(user, qset)
+    # An owner may be listed as a writer, or not at all.
+    form_role = 'editor' if _may_edit_set(user, qset) else 'writer'
 
     if request.method == 'GET':
-        if user == tossup.author or qset.is_owner(user) or user in qset.editor.all():
-            form = TossupForm(instance=tossup, qset_id=qset.id, role=role)
+        if _may_edit_set(user, qset) or _is_active_author(user, qset, tossup):
+            form = TossupForm(instance=tossup, qset_id=qset.id, role=form_role)
             if user == tossup.author and not qset.is_owner(user) and not user in qset.editor.all() and tossup.locked:
                 read_only = True
                 message = 'This tossup has been locked by an editor. It cannot be changed except by another editor.'
@@ -3873,13 +3916,11 @@ def edit_tossup(request, tossup_id):
             # Members who can't edit directly can still propose suggested changes,
             # so render the form (the template hides the direct Save button).
             read_only = True
-            form = TossupForm(instance=tossup, qset_id=qset.id, role=role)
+            form = TossupForm(instance=tossup, qset_id=qset.id, role=form_role)
         else:
-            read_only = True
-            tossup = None
-            form = None
-            message = 'You are not authorized to view or edit this question!'
-            message_class = 'alert-box alert'
+            return render(request, 'failure.html',
+                          {'message': 'You are not authorized to view or edit this question!',
+                           'message_class': 'alert-box alert'})
         if not read_only:
             _add_co_credit_fields(form, qset, user)
 
@@ -3889,9 +3930,10 @@ def edit_tossup(request, tossup_id):
         if request.GET.get('new') and tossup is not None:
             new_checks = _new_question_checks(qset, tossup, 'tossup')
 
-        if request.GET.get('suggested') is not None and tossup is not None:
-            if request.GET.get('suggested') != '0':
-                message = '{0} change(s) saved as suggestions for the author/editors to review.'.format(request.GET.get('suggested'))
+        suggested = request.GET.get('suggested', '')
+        if suggested.isdecimal():
+            if int(suggested) > 0:
+                message = '{0} change(s) saved as suggestions for the author/editors to review.'.format(int(suggested))
                 message_class = 'alert-box success'
             else:
                 message = 'No changes were detected, so nothing was suggested.'
@@ -3932,12 +3974,12 @@ def edit_tossup(request, tossup_id):
             return HttpResponseRedirect(
                 '/edit_tossup/{0}/?suggested={1}#suggested-changes'.format(tossup.id, created))
 
-        if user == tossup.author or qset.is_owner(user) or user in qset.editor.all():
+        if _may_edit_set(user, qset) or _is_active_author(user, qset, tossup):
             # Pass instance so the current author stays a valid choice even when
             # they aren't a member of this set (imported/moved questions).
             post_data, posted_structures = _with_structured_answers(
                 request, qset, [('tossup_answer', 'answer', True)])
-            form = TossupForm(post_data, instance=tossup, qset_id=qset.id, role=role)
+            form = TossupForm(post_data, instance=tossup, qset_id=qset.id, role=form_role)
             _add_co_credit_fields(form, qset, user)
             can_change = True
             if tossup.locked and not (qset.is_owner(user) or user in qset.editor.all()):
@@ -4003,7 +4045,7 @@ def edit_tossup(request, tossup_id):
                 message_class = 'alert-box warning'
                 read_only = True
             else:
-                message = 'There was an error with the form: ' + str(form.errors)
+                message = format_html('There was an error with the form: {0}', form.errors)
                 message_class = 'alert-box warning'
 
 
@@ -4054,14 +4096,16 @@ def edit_bonus(request, bonus_id):
     read_only = True
     dup_matches = []
     role = get_role_no_owner(user, qset)
+    # An owner may be listed as a writer, or not at all.
+    form_role = 'editor' if _may_edit_set(user, qset) else 'writer'
 
     question_type = ACF_STYLE_BONUS
     if (bonus.question_type is not None):
         question_type = bonus.question_type.question_type
         
     if request.method == 'GET':
-        if user == bonus.author or qset.is_owner(user) or user in qset.editor.all():
-            form = BonusForm(instance=bonus, qset_id=qset.id, role=role, question_type=question_type)
+        if _may_edit_set(user, qset) or _is_active_author(user, qset, bonus):
+            form = BonusForm(instance=bonus, qset_id=qset.id, role=form_role, question_type=question_type)
             if user == bonus.author and not qset.is_owner(user) and not user in qset.editor.all() and bonus.locked:
                 read_only = True
                 message = 'This bonus has been locked by an editor. It cannot be changed except by another editor.'
@@ -4072,13 +4116,11 @@ def edit_bonus(request, bonus_id):
         elif _is_set_member(user, qset):
             # Members who can't edit directly can still propose suggested changes.
             read_only = True
-            form = BonusForm(instance=bonus, qset_id=qset.id, role=role, question_type=question_type)
+            form = BonusForm(instance=bonus, qset_id=qset.id, role=form_role, question_type=question_type)
         else:
-            read_only = True
-            bonus = None
-            form = None
-            message = 'You are not authorized to view or edit this question!'
-            message_class = 'alert-box alert'
+            return render(request, 'failure.html',
+                          {'message': 'You are not authorized to view or edit this question!',
+                           'message_class': 'alert-box alert'})
         if not read_only:
             _add_co_credit_fields(form, qset, user)
 
@@ -4087,9 +4129,10 @@ def edit_bonus(request, bonus_id):
         if request.GET.get('new') and bonus is not None:
             new_checks = _new_question_checks(qset, bonus, 'bonus')
 
-        if request.GET.get('suggested') is not None and bonus is not None:
-            if request.GET.get('suggested') != '0':
-                message = '{0} change(s) saved as suggestions for the author/editors to review.'.format(request.GET.get('suggested'))
+        suggested = request.GET.get('suggested', '')
+        if suggested.isdecimal():
+            if int(suggested) > 0:
+                message = '{0} change(s) saved as suggestions for the author/editors to review.'.format(int(suggested))
                 message_class = 'alert-box success'
             else:
                 message = 'No changes were detected, so nothing was suggested.'
@@ -4130,7 +4173,7 @@ def edit_bonus(request, bonus_id):
             return HttpResponseRedirect(
                 '/edit_bonus/{0}/?suggested={1}#suggested-changes'.format(bonus.id, created))
 
-        if user == bonus.author or qset.is_owner(user) or user in qset.editor.all():
+        if _may_edit_set(user, qset) or _is_active_author(user, qset, bonus):
             # Pass instance so the current author stays a valid choice even when
             # they aren't a member of this set (imported/moved questions).
             post_data, posted_structures = _with_structured_answers(
@@ -4138,7 +4181,7 @@ def edit_bonus(request, bonus_id):
                 [('part1_answer', 'part1', False),
                  ('part2_answer', 'part2', False),
                  ('part3_answer', 'part3', False)])
-            form = BonusForm(post_data, instance=bonus, qset_id=qset.id, role=role, question_type=question_type)
+            form = BonusForm(post_data, instance=bonus, qset_id=qset.id, role=form_role, question_type=question_type)
             _add_co_credit_fields(form, qset, user)
 
             can_change = True
@@ -4211,7 +4254,7 @@ def edit_bonus(request, bonus_id):
                 message_class = 'alert-box warning'
                 read_only = True
             else:
-                message = 'There was an error with the form: ' + str(form.errors)
+                message = format_html('There was an error with the form: {0}', form.errors)
                 message_class = 'alert-box warning'
 
         elif _is_set_member(user, qset):
@@ -4261,7 +4304,7 @@ def delete_tossup(request):
         tossup_id = int(request.POST['tossup_id'])
         tossup = Tossup.objects.get(id=tossup_id)
         qset = tossup.question_set
-        if user == tossup.author or qset.is_owner(user) or user in qset.editor.all():
+        if _can_edit_question(user, qset, tossup):
             tossup.delete()
             message = 'Tossup deleted'
             message_class = 'alert-box success'
@@ -4283,7 +4326,7 @@ def delete_bonus(request):
         bonus_id = int(request.POST['bonus_id'])
         bonus = Bonus.objects.get(id=bonus_id)
         qset = bonus.question_set
-        if user == bonus.author or qset.is_owner(user) or user in qset.editor.all():
+        if _can_edit_question(user, qset, bonus):
             bonus.delete()
             cache.clear()
             message = 'Bonus deleted'
@@ -4337,16 +4380,18 @@ def delete_editor(request):
         qset = QuestionSet.objects.get(id=qset_id)
         editor_id = request.POST['editor_id']
         editor = qset.editor.get(id=editor_id)
-        role = get_role_no_owner(user, qset)
-        if role == "editor":
+        if not qset.is_owner(user):
+            message = 'Only an owner can remove editors from this set!'
+            message_class = 'alert-box warning'
+        elif qset.is_owner(editor):
+            message = 'An owner can\'t be removed as an editor. Remove a co-owner with their own Remove link.'
+            message_class = 'alert-box warning'
+        else:
             qset.editor.remove(editor)
             reconcile_group_roles(qset)
             cache.clear()
             message = 'Editor removed'
             message_class = 'alert-box success'
-        else:
-            message = 'You are not authorized to remove editors from this set!'
-            message_class = 'alert-box warning'
 
     return HttpResponse(json.dumps({'message': message, 'message_class': message_class}))
 
@@ -4398,11 +4443,10 @@ def _may_edit_set(user, qset):
 
 
 def _may_edit_question(user, question):
-    """Owner or editor of the question's set, or the question's own author."""
+    """Owner or editor of the question's set, or the question's own author
+    while it is unlocked."""
     qset = _question_set_of(question)
-    if qset is None:
-        return False
-    return _may_edit_set(user, qset) or question.author_id == user.id
+    return qset is not None and _can_edit_question(user, qset, question)
 
 
 @login_required
@@ -5399,7 +5443,10 @@ def edit_distribution(request, dist_id=None):
                             if form.cleaned_data != {}:
                                 if form.cleaned_data['entry_id'] is not None:
                                     entry_id = int(form.cleaned_data['entry_id'])
-                                    entry = DistributionEntry.objects.get(id=entry_id)
+                                    entry = DistributionEntry.objects.filter(
+                                        id=entry_id, distribution=dist).first()
+                                    if entry is None:
+                                        continue    # gone, or another distribution's
                                     if form.cleaned_data['DELETE']:
                                         refusal = _entry_delete_refusal(entry, user)
                                         if refusal:
@@ -5521,121 +5568,6 @@ def edit_distribution(request, dist_id=None):
                                       'used_by': dist_used_by,
                                       'used_by_hidden': dist_used_by_hidden,
                                       'user': request.user.writer})
-
-@login_required()
-def edit_tiebreak(request, dist_id=None):
-
-    user = request.user.writer
-    data = []
-
-
-    TiebreakDistributionEntryFormset = formset_factory(TieBreakDistributionEntryForm, can_delete=True)
-    if request.method == 'POST':
-        # no dist_id supplied means new dist
-        if dist_id is None:
-            formset = TiebreakDistributionEntryFormset(data=request.POST, prefix='tiebreak')
-            dist_form = TieBreakDistributionForm(data=request.POST)
-            if dist_form.is_valid() and formset.is_valid():
-                new_dist = TieBreakDistribution()
-                new_dist.name = dist_form.cleaned_data['name']
-                new_dist.save()
-
-                for form in formset:
-                    if form.cleaned_data != {}:
-                        new_entry = DistributionEntry()
-                        new_entry.category = form.cleaned_data['category']
-                        new_entry.subcategory = form.cleaned_data['subcategory']
-                        new_entry.bonuses = form.cleaned_data['num_bonuses']
-                        new_entry.tossups = form.cleaned_data['num_tossups']
-                        new_entry.distribution = new_dist
-                        new_entry.save()
-
-                return HttpResponseRedirect('/edit_tiebreak/' + str(new_dist.id))
-        else:
-            formset = TiebreakDistributionEntryFormset(data=request.POST, prefix='tiebreak')
-            dist_form = TieBreakDistributionForm(data=request.POST)
-            print(dist_form.is_valid())
-            print(formset.is_valid())
-            print(formset.errors)
-            if dist_form.is_valid() and formset.is_valid():
-
-                dist = TieBreakDistribution.objects.get(id=dist_id)
-                dist.name = dist_form.cleaned_data['name']
-                qsets = dist.questionset_set.all()
-                for form in formset:
-                    if form.cleaned_data != {}:
-                        if form.cleaned_data['entry_id'] is not None:
-                            entry_id = int(form.cleaned_data['entry_id'])
-                            entry = DistributionEntry.objects.get(id=entry_id)
-                            if form.cleaned_data['DELETE']:
-                                # Same cascade, same guard as the distribution page.
-                                if _entry_delete_refusal(entry, user) is None:
-                                    entry.delete()
-                                entry = None
-                            else:
-                                entry.category = form.cleaned_data['category']
-                                entry.subcategory = form.cleaned_data['subcategory']
-                                entry.bonuses = form.cleaned_data['num_bonuses']
-                                entry.tossups = form.cleaned_data['num_tossups']
-                                entry.save()
-                        else:
-                            entry = form.save(commit=False)
-                            entry.distribution = dist
-                            entry.save()
-
-                        if entry is not None:
-                            for qset in qsets:
-                                set_wide_entry = qset.tiebreakdistributionentry_set.filter(dist_entry=entry)
-                                print(set_wide_entry)
-                                if set_wide_entry.count() == 0:
-                                    print('here')
-                                    new_set_wide_entry = DistributionEntry()
-                                    new_set_wide_entry.dist_entry = entry
-                                    new_set_wide_entry.question_set = qset
-                                    new_set_wide_entry.num_tossups = qset.num_packets * entry.min_tossups
-                                    new_set_wide_entry.num_bonuses = qset.num_packets * entry.min_bonuses
-                                    new_set_wide_entry.save()
-
-                entries = dist.distributionentry_set.all()
-                initial_data = []
-                for entry in entries:
-                    initial_data.append({'entry_id': entry.id,
-                                         'category': entry.category,
-                                         'subcategory': entry.subcategory,
-                                         'num_bonuses': entry.min_bonuses,
-                                         'num_tossups': entry.max_tossups,})
-                formset = TiebreakDistributionEntryFormset(initial=initial_data, prefix='tiebreak')
-
-            else:
-                dist = Distribution.objects.get(id=dist_id)
-                dist_form = DistributionForm(instance=dist)
-                formset = TiebreakDistributionEntryFormset(data=request.POST, prefix='tiebreak')
-
-        return render(request, 'edit_tiebreak.html',
-                                  {'form': dist_form,
-                                   'formset': formset})
-
-    else:
-        if dist_id is not None:
-            dist = TieBreakDistribution.objects.get(id=dist_id)
-            entries = dist.distributionentry_set.all()
-            initial_data = []
-            for entry in entries:
-                initial_data.append({'entry_id': entry.id,
-                                     'category': entry.category,
-                                     'subcategory': entry.subcategory,
-                                     'num_tossups': entry.min_tossups,
-                                     'num_bonuses': entry.min_bonuses,})
-            dist_form = TieBreakDistributionForm(instance=dist)
-            formset = TiebreakDistributionEntryFormset(initial=initial_data, prefix='tiebreak')
-        else:
-            dist_form = TieBreakDistributionForm()
-            formset = TiebreakDistributionEntryFormset(prefix='tiebreak')
-
-        return render(request, 'edit_tiebreak.html',
-        {'form': dist_form,
-        'formset': formset,})
-
 
 @login_required
 def add_comment(request):
@@ -5929,10 +5861,10 @@ def _typed_questions_done(request, qset_id, new_tossups, new_bonuses):
 
     messages.success(request, 'Your questions have been uploaded.', extra_tags='alert-box success')
     for tossup in new_tossups:
-        messages.success(request, u'View your tossup on <a href="/edit_tossup/{0}">{1}.</a>'.format(tossup.id, get_answer_no_formatting(tossup.tossup_answer)), extra_tags='safe alert-box info')
+        messages.success(request, format_html('View your tossup on <a href="/edit_tossup/{0}">{1}.</a>', tossup.id, html.unescape(get_answer_no_formatting(tossup.tossup_answer))), extra_tags='safe alert-box info')
 
     for bonus in new_bonuses:
-        messages.success(request, u'View your bonus on <a href="/edit_bonus/{0}">{1}.</a>'.format(bonus.id, get_answer_no_formatting(bonus.part1_answer)), extra_tags='safe alert-box info')
+        messages.success(request, format_html('View your bonus on <a href="/edit_bonus/{0}">{1}.</a>', bonus.id, html.unescape(get_answer_no_formatting(bonus.part1_answer))), extra_tags='safe alert-box info')
 
     return HttpResponseRedirect('/edit_question_set/{0}'.format(qset_id))
 
@@ -6143,11 +6075,9 @@ def profile(request):
 
     elif request.method == 'POST':
 
-        print(request.POST)
-        form = WriterChangeForm(request.POST)
+        form = WriterChangeForm(request.POST, initial={'username': user.username})
 
         if form.is_valid():
-            user.username = form.cleaned_data['username']
             user.first_name = form.cleaned_data['first_name']
             user.last_name = form.cleaned_data['last_name']
             user.email = form.cleaned_data['email']
@@ -6168,6 +6098,10 @@ def search(request, passed_qset_id=None):
     passed_q_set = None
     if passed_qset_id is not None:
         passed_q_set = QuestionSet.objects.get(id=passed_qset_id)
+        if not _is_set_member(user, passed_q_set):
+            return render(request, 'failure.html',
+                          {'message': 'You are not authorized to view questions from this set.',
+                           'message_class': 'alert-box alert'})
 
     question_sets = QuestionSet.objects.filter(
         Q(writer=user) | Q(editor=user) | Q(owner=user) | Q(co_owners=user) | Q(proofreader=user)).distinct()
@@ -6206,6 +6140,10 @@ def search(request, passed_qset_id=None):
                     return HttpResponseRedirect('/search/')
             else:
                 qset = QuestionSet.objects.get(id=int(request.GET.get('qset')))
+                if not _is_set_member(user, qset):
+                    return render(request, 'failure.html',
+                                  {'message': 'You are not authorized to view questions from this set.',
+                                   'message_class': 'alert-box alert'})
             search_category = request.GET.get('category')
             answers_only = request.GET.get('answers_only') == '1'
             tossups_selected = "unchecked"
@@ -6530,6 +6468,10 @@ def quick_search_results(request):
 
 @login_required
 def logout_view(request):
+    if request.method != 'POST':
+        # A link or an image on another site can send a GET; allauth's page
+        # asks first.
+        return HttpResponseRedirect('/accounts/logout/')
     logout(request)
     return HttpResponseRedirect("/main/")
 
@@ -7276,7 +7218,7 @@ def export_question(request, question_type, question_id, output_format):
     qset = question.question_set
     user = request.user.writer
 
-    if not (question.author == user or _is_set_member(user, qset)):
+    if not _is_set_member(user, qset):
         return render(request, 'failure.html',
                       {'message': 'You are not authorized to view or export this question!',
                        'message_class': 'alert-box alert'})
@@ -7845,7 +7787,7 @@ def export_question_set(request, qset_id, output_format):
                         content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
                     )
                     filename = f"{qset.name}.docx" if qset.name else "questions.docx"
-                    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+                    response['Content-Disposition'] = content_disposition_header(True, re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', filename))
                     return response
 
                 elif output_format == "docx-by-category":
@@ -7899,7 +7841,7 @@ def export_question_set(request, qset_id, output_format):
                         content_type='application/zip'
                     )
                     filename = f"{qset.name} - By Category.zip" if qset.name else "questions-by-category.zip"
-                    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+                    response['Content-Disposition'] = content_disposition_header(True, re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', filename))
                     return response
 
                 else:  # output_format == "docx-packetized"
@@ -8028,7 +7970,7 @@ def export_question_set(request, qset_id, output_format):
                         content_type='application/zip'
                     )
                     filename = f"{qset.name} - Packets.zip" if qset.name else "packets.zip"
-                    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+                    response['Content-Disposition'] = content_disposition_header(True, re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', filename))
                     return response
             elif output_format in ("yapp-json", "yapp2-json"):
                 # Export each packet as a YAPP (YetAnotherPacketParser) JSON file,
@@ -8100,7 +8042,7 @@ def export_question_set(request, qset_id, output_format):
                 label = 'YAPP2 JSON' if yapp_version >= 2 else 'YAPP JSON'
                 filename = (f"{qset.name} - {label}.zip" if qset.name
                             else f"packets-{output_format}.zip")
-                response['Content-Disposition'] = f'attachment; filename="{filename}"'
+                response['Content-Disposition'] = content_disposition_header(True, re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', filename))
                 return response
             elif output_format == "pdf":
                 # Packetized, moderator-ready PDF (one page per packet).
@@ -8194,7 +8136,7 @@ def export_question_set(request, qset_id, output_format):
 
                 response = HttpResponse(zip_buf.getvalue(), content_type='application/zip')
                 filename = f"{qset.name} - Packets (PDF).zip" if qset.name else "packets-pdf.zip"
-                response['Content-Disposition'] = f'attachment; filename="{filename}"'
+                response['Content-Disposition'] = content_disposition_header(True, re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', filename))
                 return response
             else:
                 message = 'Unsupported export format.'
@@ -9132,7 +9074,9 @@ def writer_question_set_settings(request, qset_id):
                 email_on_new_questions = bool(per_category_form.cleaned_data['email_on_new_questions'])
                 email_on_new_comments = bool(per_category_form.cleaned_data['email_on_new_comments'])
 
-                entry = PerCategoryWriterSettings.objects.get(id=entry_id)
+                entry = settings.percategorywritersettings_set.filter(id=entry_id).first()
+                if entry is None:
+                    continue
                 entry.email_on_new_questions = email_on_new_questions
                 entry.email_on_new_comments = email_on_new_comments
                 entry.activity_on_question_changes = bool(
@@ -10090,8 +10034,8 @@ def add_packet(request, qset_id):
         cache.clear()
         if new:
             messages.success(request, 'Added packet "{0}".'.format(new[0].packet_name))
-    return HttpResponseRedirect(request.META.get('HTTP_REFERER')
-                                or '/packet_grid/{0}/'.format(qset.id))
+    return HttpResponseRedirect(safe_next_url(request, request.META.get('HTTP_REFERER'),
+                                              '/packet_grid/{0}/'.format(qset.id)))
 
 
 @login_required
@@ -10702,7 +10646,7 @@ def packet_mp3(request, packet_id):
         filename = '{0} ({1}).mp3'.format(packet.packet_name, order_label)
         with open(cache_file(packet.id, interleaved, include_answers, voice), 'rb') as f:
             response = HttpResponse(f.read(), content_type='audio/mpeg')
-        response['Content-Disposition'] = 'attachment; filename="{0}"'.format(filename)
+        response['Content-Disposition'] = content_disposition_header(True, re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', filename))
         return response
 
     # Not ready: make sure a background render is running, then show a waiting page.
@@ -12219,6 +12163,8 @@ def ai_grammar_check(request, qset_id):
     the whole set (batched), replaces any prior findings, persists the new ones
     so they survive a reload, and returns them as JSON."""
     from . import ai
+    if request.method != 'POST':
+        return HttpResponse(json.dumps({'ok': False, 'message': 'POST required.'}), status=405)
     if not _is_ai_user(request.user):
         return HttpResponse(json.dumps({'ok': False, 'message': 'Not authorized.'}), status=403)
     if not ai.ai_enabled():
@@ -12466,7 +12412,7 @@ def _can_edit_question(user, qset, question):
     can edit their own question while it is unlocked."""
     if qset.is_owner(user) or user in qset.editor.all():
         return True
-    return (question.author_id == user.id) and not question.locked
+    return not question.locked and _is_active_author(user, qset, question)
 
 
 def _record_suggestion_verdict(code, token, accepted):
@@ -12944,6 +12890,8 @@ def live_question_counts(request):
     tossup_max = bonus_max = 0
     try:
         qset = QuestionSet.objects.get(id=int(request.POST.get('qset_id', '')))
+        if not _is_set_member(request.user.writer, qset):
+            raise QuestionSet.DoesNotExist
         ignore_guides = qset.char_count_ignores_pronunciation_guides
         quoted = qset.guides_require_quotes
         tossup_max = qset.max_acf_tossup_length
@@ -12998,6 +12946,8 @@ def live_char_count(request):
     quoted = False
     try:
         qset = QuestionSet.objects.get(id=int(request.POST['qset_id']))
+        if not _is_set_member(request.user.writer, qset):
+            raise QuestionSet.DoesNotExist
         ignore = qset.char_count_ignores_pronunciation_guides
         quoted = qset.guides_require_quotes
     except (KeyError, ValueError, QuestionSet.DoesNotExist):
@@ -13663,6 +13613,10 @@ def tidy_categories(request, qset_id):
 
     if request.method == 'POST' and request.POST.get('action') == 'apply':
         moved = deleted = stranded = 0
+        # Another set on the same distribution keeps its categories, unless the
+        # person tidying made the distribution.
+        shared = (qset.distribution.questionset_set.exclude(id=qset.id).exists()
+                  and qset.distribution.created_by_id != user.id)
         by_id = {e.id: e for e in keep}
         with transaction.atomic():
             for entry in debris:
@@ -13696,7 +13650,7 @@ def tidy_categories(request, qset_id):
                     continue
                 still_used = (Tossup.objects.filter(category=entry).exists() or
                               Bonus.objects.filter(category=entry).exists())
-                if not still_used:
+                if not still_used and not shared:
                     SetWideDistributionEntry.objects.filter(dist_entry=entry).delete()
                     TieBreakDistributionEntry.objects.filter(dist_entry=entry).delete()
                     entry.delete()
@@ -13881,9 +13835,7 @@ def category_comment(request, qset_id):
                       {'message': 'You are not authorized to comment on this set!',
                        'message_class': 'alert-box alert'})
 
-    back = (request.POST.get('next') or '').strip()
-    if not back.startswith('/'):
-        back = '/category_overview/{0}/'.format(qset.id)
+    back = safe_next_url(request, request.POST.get('next'), '/category_overview/{0}/'.format(qset.id))
 
     if request.method == 'POST':
         if request.POST.get('action') == 'delete':

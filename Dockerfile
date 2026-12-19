@@ -32,4 +32,10 @@ EXPOSE 8000
 # Normalize line endings (entrypoint.sh may be saved CRLF on Windows) and make
 # it executable, then use it for startup: migrate -> bootstrap -> index -> serve.
 RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
+
+# Runs as an ordinary user. A volume mounted for BACKUP_DIR must be writable
+# by uid 10001.
+RUN useradd --uid 10001 --create-home qems && chown -R qems /app
+USER qems
+
 CMD ["./entrypoint.sh"]

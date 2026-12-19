@@ -60,11 +60,9 @@ page that looked stale.
                 </tr>
             </thead>
             <tbody>
-            {% autoescape off %}
                 {% for tossup in tossups %}
                 <tr>{% include "_question_table_cells.html" with q=tossup qtype="tossup" columns=table_columns %}</tr>
                 {% endfor %}
-            {% endautoescape %}
             </tbody>
         </table>
     </div>
@@ -79,11 +77,9 @@ page that looked stale.
                 </tr>
             </thead>
             <tbody>
-            {% autoescape off %}
                 {% for bonus in bonuses %}
                 <tr>{% include "_question_table_cells.html" with q=bonus qtype="bonus" columns=table_columns %}</tr>
                 {% endfor %}
-            {% endautoescape %}
             </tbody>
         </table>
     </div>

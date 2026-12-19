@@ -6952,7 +6952,7 @@ class RoleGroupSearchTests(TestCase):
 
     def test_user_search_matches_name_username_email(self):
         self.client.login(username='rgs_owner', password='pw')
-        for q in ['Target', 'targetuser', 'target@example', 'Target Person']:
+        for q in ['Target', 'targetuser', self.target.user.email, 'Target Person']:
             resp = self.client.get('/user_search/', {'q': q})
             ids = [r['id'] for r in self._json.loads(resp.content)['results']]
             self.assertIn(self.target.id, ids, msg='query=%r' % q)

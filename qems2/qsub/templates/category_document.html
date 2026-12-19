@@ -46,7 +46,7 @@ $(document).on('click', '.af-toggle-all', function (e) {
             <span class="cat-doc-cat">{{ q.category }}</span>
             {% if q.author %}<span class="cat-doc-author">{{ q.author }}</span>{% endif %}
         </div>
-        {% autoescape off %}<div class="cat-doc-text">{{ q.html }}</div>{% endautoescape %}
+        <div class="cat-doc-text">{{ q.html|safe }}</div>
     </div>
     {% endfor %}
     {% endif %}
@@ -60,7 +60,7 @@ $(document).on('click', '.af-toggle-all', function (e) {
             <span class="cat-doc-cat">{{ q.category }}</span>
             {% if q.author %}<span class="cat-doc-author">{{ q.author }}</span>{% endif %}
         </div>
-        {% autoescape off %}<div class="cat-doc-text">{{ q.html }}</div>{% endautoescape %}
+        <div class="cat-doc-text">{{ q.html|safe }}</div>
     </div>
     {% endfor %}
     {% endif %}

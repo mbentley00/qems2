@@ -43,19 +43,25 @@ def record_comment_mentions(sender, instance, created, **kwargs):
         print("Error recording comment mentions:", sys.exc_info()[0], sys.exc_info()[1])
 
 
-def _send_mail_async(subject, body, recipients, html=None):
+def _send_mail_async(subject, body, recipients, html=None, separately=False):
     """Send notification mail off the request thread so posting a comment or
-    question never blocks on SMTP. Sends an HTML alternative when provided."""
+    question never blocks on SMTP. Sends an HTML alternative when provided.
+    `separately` sends each person a message of their own, so subscribers
+    don't see one another's addresses."""
     def _send():
         try:
-            from django.core.mail import EmailMultiAlternatives
+            from django.core.mail import EmailMultiAlternatives, get_connection
             # Send from DEFAULT_FROM_EMAIL: transactional providers require the
             # From to be a verified sender, which the SMTP username (e.g.
             # "apikey"/"resend") is not.
-            msg = EmailMultiAlternatives(subject, body, settings.DEFAULT_FROM_EMAIL, list(recipients))
-            if html:
-                msg.attach_alternative(html, 'text/html')
-            msg.send(fail_silently=True)
+            people = sorted(recipients) if separately else list(recipients)
+            mails = []
+            for to in ([[p] for p in people] if separately else [people]):
+                msg = EmailMultiAlternatives(subject, body, settings.DEFAULT_FROM_EMAIL, to)
+                if html:
+                    msg.attach_alternative(html, 'text/html')
+                mails.append(msg)
+            get_connection(fail_silently=True).send_messages(mails)
         except Exception:
             print("Error sending notification mail:", sys.exc_info()[0], sys.exc_info()[1])
     threading.Thread(target=_send, daemon=True).start()
@@ -241,7 +247,7 @@ def email_on_comments(sender, instance, created, **kwargs):
         html_body = '\n'.join(html)
 
         subject = 'New QEMS3 comment on "{0}" in {1}'.format(answer_label, qset)
-        _send_mail_async(subject, body, mail_set, html=html_body)
+        _send_mail_async(subject, body, mail_set, html=html_body, separately=True)
     except Exception:
         print("Error sending mail for comments:", sys.exc_info()[0], sys.exc_info()[1])
 
@@ -277,7 +283,7 @@ def _email_on_new_question(instance):
                 'Stop or adjust these e-mails (your settings for this set): {4!s}').format(
             str(instance.author), qset, instance.to_plain_text(), _question_url(instance),
             _email_settings_url(qset_obj))
-        _send_mail_async(subject, body, mail_set)
+        _send_mail_async(subject, body, mail_set, separately=True)
     except Exception:
         print("Error sending mail for new question:", sys.exc_info()[0], sys.exc_info()[1])
 

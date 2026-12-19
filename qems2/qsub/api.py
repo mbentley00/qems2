@@ -30,7 +30,7 @@ from .models import (
     TossupHistory, BonusHistory,
     SetApiKey, DiscordCommentRef, DiscordThread, PLAYTEST_SOURCE_DISCORD,
     DISCORD_BOT_NAME)
-from .utils import (get_answer_no_formatting, get_primary_answer,
+from .utils import (get_answer_no_formatting, get_primary_answer, http_url,
                     strip_parentheticals)
 
 
@@ -251,7 +251,7 @@ def api_buzzes(request):
     # Existing rows by external_id, so a re-send UPDATES in place (corrected
     # position/value/time) instead of being skipped as an unchangeable duplicate.
     existing = {b.external_id: b for b in
-                TossupBuzz.objects.filter(external_id__in=eids)} if eids else {}
+                TossupBuzz.objects.filter(tossup__question_set=qset, external_id__in=eids)} if eids else {}
 
     # Current question version per matched tossup, fetched once (see history_url).
     resolved_ids = [_resolve(idx, t_ids, e.get('answer'), _qid(e))[1]
@@ -333,7 +333,7 @@ def api_bonus_results(request):
     eids = [e.get('external_id') for e in events if isinstance(e, dict) and e.get('external_id')]
     # See api_buzzes: re-sends UPDATE the existing row instead of being skipped.
     existing = {b.external_id: b for b in
-                BonusResult.objects.filter(external_id__in=eids)} if eids else {}
+                BonusResult.objects.filter(bonus__question_set=qset, external_id__in=eids)} if eids else {}
 
     # Current question version per matched bonus, fetched once (see history_url).
     resolved_ids = [_resolve(idx, b_ids, e.get('answer'), _qid(e))[1]
@@ -399,7 +399,7 @@ def api_comments(request):
 
     eids = [c.get('external_id') for c in comments if isinstance(c, dict) and c.get('external_id')]
     existing_refs = {r.external_id: r for r in
-                     DiscordCommentRef.objects.filter(external_id__in=eids)
+                     DiscordCommentRef.objects.filter(question_set=qset, external_id__in=eids)
                      .select_related('comment')} if eids else {}
     seen = set(existing_refs)
     site = Site.objects.get_current()
@@ -504,6 +504,9 @@ def api_threads(request):
         url = (t.get('url') or '').strip()
         if not url:
             results.append({'external_id': eid, 'status': 'error', 'error': 'empty url'})
+            continue
+        if not http_url(url) or len(url) > 500:
+            results.append({'external_id': eid, 'status': 'error', 'error': 'not a web address'})
             continue
         status, qtype, qid = _resolve_question(
             t_idx, t_ids, b_idx, b_ids, t.get('answer'), t.get('qtype'), _qid(t))

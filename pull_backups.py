@@ -18,6 +18,7 @@ credentials the same way a deploy does. Nothing is deleted on the server.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -30,6 +31,8 @@ KUDU = 'https://qems2-bbhfewbrfzhyhvbk.scm.westus3-01.azurewebsites.net'
 REMOTE_DIR = '/api/vfs/backups/'   # the VFS root is /home
 DEFAULT_DEST = os.path.join(os.path.expanduser('~'), 'qems2-backups')
 DEFAULT_KEEP = 26          # ~6 months of weekly pulls
+# The name becomes a path here, so nothing that could leave the folder.
+SAFE_NAME = re.compile(r'qems2_[A-Za-z0-9_.-]+\Z')
 
 
 def publishing_auth():
@@ -55,7 +58,7 @@ def remote_backups(auth):
         return []
     r.raise_for_status()
     files = [f for f in r.json() if f.get('mime') != 'inode/directory'
-             and f['name'].startswith('qems2_')]
+             and SAFE_NAME.match(f['name'])]
     files.sort(key=lambda f: f['name'])
     return files
 

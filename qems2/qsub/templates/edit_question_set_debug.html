@@ -29,7 +29,6 @@
 
 <div class="tabs-content">
     <div class="content active" id="qset-info">
-        {% autoescape off %}
             {% if message %}
                 <div class="{{ message_class }}">
                     {{ message }}
@@ -42,7 +41,6 @@
                     </div>
                 {% endfor %}
             {% endif %}
-        {% endautoescape %}
 
         <div class="panel header radius text-center">
             <div class="small-7 small-centered columns">
@@ -183,16 +181,14 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% autoescape off %}                
                         {% for comment in comment_tab_list %}     
                             <tr>
                                 <td>{{ comment.comment|commenter_name }}</td>
                                 <td>{{ comment.comment.comment|comment_html }}</td>
-                                <td><a href="/edit_{{ comment.question_type }}/{{ comment.question_id }}">{{ comment.question_text }}</a></td>
+                                <td><a href="/edit_{{ comment.question_type }}/{{ comment.question_id }}">{{ comment.question_text|safe }}</a></td>
                                 <td>{{ comment.comment.submit_date }}</td>
                             </tr>
                         {% endfor %}
-                    {% endautoescape %}
                 </tbody>
             </table>
             

@@ -6,11 +6,15 @@
 .claude
 
 # Local database and search index — production uses Postgres + a real index
-db.sqlite3
+*.sqlite3
+*.sqlite3-journal
 whoosh_index/
 
 # Secrets — provided via environment variables in production
 secret
+anthropic_key
+.env
+.env.*
 cookies.txt
 cookies_test.txt
 

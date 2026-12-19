@@ -1,10 +1,11 @@
+import html
 import re
 from datetime import timedelta
 from django.template.defaultfilters import register
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from qems2.qsub.models import *
-from qems2.qsub.utils import sanitize_html, strip_markup, get_formatted_question_html, get_answer_no_formatting
+from qems2.qsub.utils import http_url, sanitize_html, strip_markup, get_formatted_question_html, get_answer_no_formatting
 from django.contrib.contenttypes.models import ContentType, ContentTypeManager
 from django_comments.models import *
 from collections import OrderedDict
@@ -65,7 +66,7 @@ def preview_filter(text):
 
 @register.filter(name='short_preview')
 def short_preview(text):
-    return mark_safe(text[0:25])
+    return html.unescape(text)[0:25]
 
 @register.filter(name='answer_preview')
 def answer_preview(text):
@@ -280,11 +281,11 @@ def listsort(value):
 
 @register.filter(name='question_html')
 def question_html(line):
-    return get_formatted_question_html(line, False, True, False, False)
+    return mark_safe(get_formatted_question_html(line, False, True, False, False))
 
 @register.filter(name='answer_html')
 def answer_html(line):
-    return get_formatted_question_html(line, True, True, False, False)
+    return mark_safe(get_formatted_question_html(line, True, True, False, False))
 
 @register.filter(name='answer_no_formatting')
 def answer_no_formatting(line):
@@ -473,15 +474,15 @@ def comment_html(comment):
 
 @register.filter(name='tossup_html')
 def tossup_html(tossup):
-    return tossup.to_html()
+    return mark_safe(tossup.to_html())
 
 @register.filter(name='tossup_html_verbose')
 def tossup_html_verbose(tossup):
-    return tossup.to_html(include_category=True, include_character_count=True, fancy_answers=True)
+    return mark_safe(tossup.to_html(include_category=True, include_character_count=True, fancy_answers=True))
 
 @register.filter(name='bonus_html')
 def bonus_html(bonus):
-    return bonus.to_html()
+    return mark_safe(bonus.to_html())
 
 @register.filter(name='bonus_leadin')
 def bonus_leadin(bonus):
@@ -491,15 +492,15 @@ def bonus_leadin(bonus):
 
 @register.filter(name='bonus_html_verbose')
 def bonus_html_verbose(bonus):
-    return bonus.to_html(include_category=True, include_character_count=True, fancy_answers=True)
+    return mark_safe(bonus.to_html(include_category=True, include_character_count=True, fancy_answers=True))
 
 @register.filter(name='tossup_history_html')
 def tossup_history_html(tossup):
-    return tossup.to_html()
+    return mark_safe(tossup.to_html())
 
 @register.filter(name='bonus_history_html')
 def bonus_history_html(bonus):
-    return bonus.to_html()
+    return mark_safe(bonus.to_html())
 
 @register.filter(name='tossup_last_comment_date')
 def tossup_last_comment_date(tossup):
@@ -526,6 +527,10 @@ def bonus_last_comment_date(bonus):
         return comments[0].submit_date
     else:
         return None
+
+@register.filter(name='http_url')
+def http_url_filter(url):
+    return http_url(url)
 
 @register.filter(name='verbose_username')
 def verbose_username(writer):

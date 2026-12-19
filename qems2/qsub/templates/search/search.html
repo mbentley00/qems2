@@ -102,7 +102,6 @@ only when the results can come from more than one set.
     </tr>
     </thead>
     <tbody>
-    {% autoescape off %}
         {% for question in result %}
         <tr>
             {% if question|class_name == "Tossup" %}
@@ -113,7 +112,6 @@ only when the results can come from more than one set.
             {% if show_tournament %}<td>{{ question.question_set.name|escape }}</td>{% endif %}
         </tr>
         {% endfor %}
-    {% endautoescape %}
     </tbody>
 </table>
 </div>

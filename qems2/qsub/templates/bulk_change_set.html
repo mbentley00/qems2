@@ -70,7 +70,6 @@
         </tr>
         </thead>
         <tbody>
-        {% autoescape off %}
             {% for tossup in tossups %}
             <tr data-author="{{ tossup.author|escape }}"
                 data-category="{{ tossup.category|escape }}"
@@ -95,7 +94,6 @@
                     <input type="hidden" name="tossup-id-{{ forloop.counter0 }}" value="{{ tossup.id }}" /></td>
             </tr>
             {% endfor %}
-        {% endautoescape %}
         </tbody>
     </table>
     <div class="panel header radius text-center">
@@ -143,7 +141,6 @@
         </tr>
         </thead>
         <tbody>
-        {% autoescape off %}
             {% for bonus in bonuses %}
             <tr data-author="{{ bonus.author|escape }}"
                 data-category="{{ bonus.category|escape }}"
@@ -168,7 +165,6 @@
                 </td>
             </tr>
             {% endfor %}
-        {% endautoescape %}
         </tbody>
     </table>
 

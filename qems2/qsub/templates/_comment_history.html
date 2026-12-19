@@ -19,7 +19,6 @@ Required context: `question` (a Tossup or Bonus).
     </p>
     {% endif %}
     <div class="comment-history">
-    {% autoescape off %}
         {% for comment in comment_history.top_level %}
         <div class="comment-item{% if comment.id in comment_history.removed %} comment-deleted{% endif %}">
             {% if comment.id in comment_history.removed %}<span class="label alert comment-deleted-badge">Deleted</span>{% endif %}
@@ -39,7 +38,6 @@ Required context: `question` (a Tossup or Bonus).
             </div>
         </div>
         {% endfor %}
-    {% endautoescape %}
     </div>
 {% endif %}
 

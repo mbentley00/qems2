@@ -99,7 +99,6 @@ def nav(request):
     view_name = rm.func.__name__ if rm and getattr(rm, 'func', None) else ''
     SET_AGNOSTIC_VIEWS = {
         'main', 'question_sets', 'distributions', 'edit_distribution',
-        'edit_tiebreak',
     }
 
     # Where the top-bar search sends you. A new tab keeps the page you searched
@@ -114,7 +113,10 @@ def nav(request):
     if view_name not in SET_AGNOSTIC_VIEWS:
         active_id = _active_set_id(request)
         if active_id:
-            active = sets.filter(id=active_id).first() or QuestionSet.objects.filter(id=active_id).first()
+            active = sets.filter(id=active_id).first()
+            # Only an administrator's sidebar may name a set they aren't on.
+            if active is None and u.is_superuser:
+                active = QuestionSet.objects.filter(id=active_id).first()
         # Some pages carry the set in the query string rather than the path --
         # the search form posts ?qset=<id>, and quick search the same. Without
         # this the sidebar fell back to whatever the session last remembered,

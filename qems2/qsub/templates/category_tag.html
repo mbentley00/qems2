@@ -36,11 +36,9 @@ defines them.
     <table class="tablesorter table-striped table-hover" id="tag-tossup-table">
         <thead><tr>{% for col in table_columns %}<th class="qtable-col-{{ col.key }}">{{ col.label }}</th>{% endfor %}</tr></thead>
         <tbody>
-        {% autoescape off %}
         {% for tossup in tossups %}
         <tr>{% include "_question_table_cells.html" with q=tossup qtype="tossup" columns=table_columns %}</tr>
         {% endfor %}
-        {% endautoescape %}
         </tbody>
     </table>
     {% else %}<p class="home-note">No tossup carries this tag yet.</p>{% endif %}
@@ -52,11 +50,9 @@ defines them.
     <table class="tablesorter table-striped table-hover" id="tag-bonus-table">
         <thead><tr>{% for col in table_columns %}<th class="qtable-col-{{ col.key }}">{{ col.label }}</th>{% endfor %}</tr></thead>
         <tbody>
-        {% autoescape off %}
         {% for bonus in bonuses %}
         <tr>{% include "_question_table_cells.html" with q=bonus qtype="bonus" columns=table_columns %}</tr>
         {% endfor %}
-        {% endautoescape %}
         </tbody>
     </table>
     {% else %}<p class="home-note">No bonus carries this tag yet.</p>{% endif %}

@@ -149,7 +149,7 @@ $(document).on('click', '.af-toggle-all', function (e) {
     <strong><i class="fa fa-triangle-exclamation"></i> Moderator — read these answer lines carefully:</strong>
     <ul>
         {% for note in careful_notes %}
-        <li><strong>{{ note.label }} {{ note.number }}:</strong> {% autoescape off %}{{ note.answer|escape }}{% endautoescape %}</li>
+        <li><strong>{{ note.label }} {{ note.number }}:</strong> {{ note.answer|escape }}</li>
         {% endfor %}
     </ul>
 </div>
@@ -201,7 +201,7 @@ document.addEventListener('DOMContentLoaded', function () {
             {% for q in interleaved %}
             <div class="doc-question" id="q-{{ q.qtype }}-{{ q.id }}" data-qtype="{{ q.qtype }}" data-qid="{{ q.id }}" data-num="{{ q.number }}" data-edit-url="{{ q.edit_url }}">
                 <span class="doc-qlabel">{% if q.qtype == 'tossup' %}Tossup{% else %}Bonus{% endif %} {{ q.number }}.{% if q.is_tiebreaker %} <span class="doc-tb">(Tiebreaker)</span>{% endif %}</span>
-                {% autoescape off %}<span class="doc-qtext">{{ q.html }}</span>{% endautoescape %}
+                <span class="doc-qtext">{{ q.html|safe }}</span>
                 {% include "view_packet_meta.html" %}
             </div>
             {% endfor %}
@@ -212,7 +212,7 @@ document.addEventListener('DOMContentLoaded', function () {
             {% for q in tossups %}
             <div class="doc-question" id="q-tossup-{{ q.id }}" data-qtype="tossup" data-qid="{{ q.id }}" data-num="{{ q.number }}" data-edit-url="{{ q.edit_url }}">
                 <span class="doc-qlabel">{{ q.number }}.{% if q.is_tiebreaker %} <span class="doc-tb">(Tiebreaker)</span>{% endif %}</span>
-                {% autoescape off %}<span class="doc-qtext">{{ q.html }}</span>{% endautoescape %}
+                <span class="doc-qtext">{{ q.html|safe }}</span>
                 {% include "view_packet_meta.html" %}
             </div>
             {% endfor %}
@@ -223,7 +223,7 @@ document.addEventListener('DOMContentLoaded', function () {
             {% for q in bonuses %}
             <div class="doc-question" id="q-bonus-{{ q.id }}" data-qtype="bonus" data-qid="{{ q.id }}" data-num="{{ q.number }}" data-edit-url="{{ q.edit_url }}">
                 <span class="doc-qlabel">{{ q.number }}.{% if q.is_tiebreaker %} <span class="doc-tb">(Tiebreaker)</span>{% endif %}</span>
-                {% autoescape off %}<span class="doc-qtext">{{ q.html }}</span>{% endautoescape %}
+                <span class="doc-qtext">{{ q.html|safe }}</span>
                 {% include "view_packet_meta.html" %}
             </div>
             {% endfor %}

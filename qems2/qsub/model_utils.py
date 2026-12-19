@@ -508,7 +508,7 @@ def mark_discord_comments(comments):
                 url = thread_by_q.get((c.content_type_id, int(c.object_pk)), '')
             except (TypeError, ValueError):
                 url = ''
-        c.discord_thread_url = url
+        c.discord_thread_url = http_url(url)
     return comments
 
 

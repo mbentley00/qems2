@@ -14,14 +14,12 @@
 <ul class="button-group even">
     <li><a class="button primary" href="/add_bonuses/{{ qset.id }}/ACF-style bonus">Switch to adding a bonus</a></li>
 </ul>
-{% autoescape off %}
     {% if message %}
     <div data-alert class="{{ message_class }}">
         {{ message }}{% if tossup_id %} <a href="/edit_tossup/{{ tossup_id }}">View your tossup.</a>{% endif %}
     </div>
     {% endif %}
     {% include "_dup_warning.html" %}
-{% endautoescape %}
 <form action="" method="post" id="add-tossups"{% if request.method == "POST" %} data-unsaved{% endif %}>
     {% csrf_token %}
     {{ form.non_field_errors }}

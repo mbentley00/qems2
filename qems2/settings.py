@@ -2,7 +2,11 @@
 import os
 import sys
 
-DEBUG = os.environ.get('DEBUG', 'True') == 'True'
+# On by default only for a local `manage.py`: served any other way (gunicorn),
+# or with a production database configured, a missing setting means off.
+_LOCAL = (os.path.basename(sys.argv[0] if sys.argv else '') == 'manage.py'
+          and not os.environ.get('DB_HOST') and not os.environ.get('WEBSITE_SITE_NAME'))
+DEBUG = os.environ.get('DEBUG', str(_LOCAL)) == 'True'
 
 # The distribution editor posts every row of the formset at once, eight
 # fields a row, and Django's default cap of 1000 fields rejected a 144-row
@@ -11,7 +15,10 @@ DEBUG = os.environ.get('DEBUG', 'True') == 'True'
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 20000
 TEMPLATE_DEBUG = DEBUG
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '*').split(',')
+# No default outside local development: a production host must be named. To
+# open a local server from a phone, set ALLOWED_HOSTS to this machine's address.
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get(
+    'ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1],.localhost' if DEBUG else '').split(',') if h.strip()]
 
 # Origins trusted for unsafe (POST) requests over HTTPS. Required by Django
 # when the site is served from a real domain behind a TLS-terminating proxy
@@ -24,7 +31,7 @@ CSRF_TRUSTED_ORIGINS = [o for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').sp
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # Production hardening: on by default whenever DEBUG is off, individually
-# overridable. Safe locally because DEBUG defaults True (so all default off)
+# overridable. Safe locally because DEBUG is on there (so all default off)
 # and runserver never sends the forwarded-proto header.
 def _env_bool(name, default):
     return os.environ.get(name, str(default)).lower() in ('1', 'true', 'yes', 'on')
@@ -32,6 +39,17 @@ def _env_bool(name, default):
 SECURE_SSL_REDIRECT = _env_bool('SECURE_SSL_REDIRECT', not DEBUG)
 SESSION_COOKIE_SECURE = _env_bool('SESSION_COOKIE_SECURE', not DEBUG)
 CSRF_COOKIE_SECURE = _env_bool('CSRF_COOKIE_SECURE', not DEBUG)
+# A browser that has visited keeps to HTTPS for this long. Thirty days, this
+# host only; raise it with the env var once nothing has needed plain HTTP.
+SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', 0 if DEBUG else 30 * 24 * 3600))
+X_FRAME_OPTIONS = 'DENY'
+
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
 
 ADMINS = (
     # ('Your Name', 'your_email@example.com'),
@@ -187,8 +205,6 @@ AI_WRITER_MODEL = os.environ.get('AI_WRITER_MODEL', 'claude-opus-5-5')
 # superuser-only setting) runs on the current Sonnet.
 AI_REVIEW_MODEL = os.environ.get('AI_REVIEW_MODEL', 'claude-sonnet-5-5')
 
-#SECRET_KEY = '%&amp;5&amp;wmrx-g8zpk8=m*kttzkxfy^38ziedy$1kf-4uwme8bksba'
-
 # TEMPLATE_LOADERS removed (handled by TEMPLATES setting below)
 
 TEMPLATES = [
@@ -220,12 +236,14 @@ AUTHENTICATION_BACKENDS = (
 
 MIDDLEWARE = [
     'qems2.qsub.canonical_host.CanonicalHostMiddleware',
+    'django.middleware.security.SecurityMiddleware',
     'django.middleware.common.CommonMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'allauth.account.middleware.AccountMiddleware',
     'qems2.qsub.usage.UsageMiddleware',
 ]

@@ -1257,6 +1257,10 @@ body.app-authed .app-setpicker-toggle:hover { background: #f1f1f5; color: var(--
    keeps room — three icons in a 250px sidebar otherwise squeeze it to "Mi". */
 .app-usercard-icon { flex: 0 0 auto; color: var(--qx-muted); padding: 5px; border-radius: 7px; font-size: .92rem; }
 .app-usercard-icon:hover { color: var(--qx-primary); background: #f1f1f5; }
+.app-logout-form { display: contents; }
+button.app-logout, button.app-logout:focus { border: 0; background: none; margin: 0; line-height: inherit; width: auto; cursor: pointer; color: var(--qx-muted); }
+button.app-logout:hover { color: var(--qx-primary); background: #f1f1f5; }
+html[data-theme="dark"] button.app-logout:hover { background: var(--qx-hover); }
 
 /* ---- Main area + top bar ---- */
 .app-main { margin-left: var(--qx-sidebar-w); min-height: 100vh; display: flex; flex-direction: column; transition: margin-left .2s ease; }
