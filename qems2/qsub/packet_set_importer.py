@@ -28,7 +28,6 @@ import re
 
 from bs4 import BeautifulSoup, NavigableString
 from django.db import transaction
-from django.db.models.signals import post_save
 from django.utils import timezone
 
 from qems2.qsub.models import (QuestionSet, Distribution, DistributionEntry,
@@ -898,13 +897,6 @@ def import_packets_from_files(uploaded_files, set_name=None, owner=None, existin
 
     summary = {'packets': [], 'tossups': 0, 'bonuses': 0, 'errors': []}
 
-    email_receivers = [
-        (qems_signals.email_on_new_tossup, Tossup),
-        (qems_signals.email_on_new_bonus, Bonus),
-    ]
-    for receiver, sender in email_receivers:
-        post_save.disconnect(receiver, sender=sender)
-
     # Credit the people the packet names. `set_importer._author_resolver` matches
     # an existing account by real name or username and otherwise makes the same
     # inactive "-legacy" placeholder the TSV importer does, so attribution
@@ -915,7 +907,7 @@ def import_packets_from_files(uploaded_files, set_name=None, owner=None, existin
                else list(_set_importer._set_member_writers(existing_qset, owner)))
     legacy_ids, author_resolve = _set_importer._author_resolver(owner, create_accounts, members)
 
-    try:
+    with qems_signals.suppress_email_notifications():
         with transaction.atomic():
             if existing_qset is None:
                 distribution = Distribution.objects.create(
@@ -974,7 +966,8 @@ def import_packets_from_files(uploaded_files, set_name=None, owner=None, existin
                             summary, resolve=author_resolve)
                         parse_errors = 0
                     else:
-                        tossups, bonuses, t_errs, b_errs = parse_packet_data(item['lines'], qset)
+                        tossups, bonuses, t_errs, b_errs = parse_packet_data(
+                            item['lines'], qset, category_lookup=category_lookup)
                         for e in list(t_errs) + list(b_errs):
                             summary['errors'].append('{0}: {1}'.format(name, _describe_parse_error(e)))
                         parse_errors = len(t_errs) + len(b_errs)
@@ -1004,8 +997,4 @@ def import_packets_from_files(uploaded_files, set_name=None, owner=None, existin
 
             summary['question_set'] = qset
             summary['added_to_existing'] = existing_qset is not None
-    finally:
-        for receiver, sender in email_receivers:
-            post_save.connect(receiver, sender=sender)
-
     return summary

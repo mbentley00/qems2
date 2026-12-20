@@ -208,7 +208,45 @@ def strip_bonus_part_marker(line):
     return line.strip()
 
 
-def parse_packet_data(data, question_set):
+def _category_key(text):
+    """A category tag as compared: "History - ", "History -" and "History" all
+    name the top-level category."""
+    return re.sub(r'\s+-\s*$', '', (text or '').strip()).strip()
+
+
+def find_category(category_text, question_set, category_lookup=None):
+    """The distribution entry a question's category tag names, or None.
+
+    An importer passes ``category_lookup`` -- {(category, subcategory): entry},
+    with the incoming names it has already mapped onto the set's own -- and it
+    is then the only thing consulted."""
+    key = _category_key(category_text)
+    if not key:
+        return None
+    if category_lookup is not None:
+        named = category_lookup.items()
+    else:
+        named = (((e.category, e.subcategory), e) for e in
+                 DistributionEntry.objects.filter(distribution=question_set.distribution))
+    for (category, subcategory), entry in named:
+        if _category_key('{0} - {1}'.format(category, subcategory or '')) == key:
+            return entry
+    return None
+
+
+def _unanswered_vhsl_bonus(lines, number):
+    text = ' '.join(strip_bonus_part_marker(line) for line in lines).strip()
+    return InvalidBonus('answers', text, number,
+                        reason='This bonus part has no ANSWER line under it.')
+
+
+def parse_packet_data(data, question_set, category_lookup=None):
+    """Questions from lines of text: (tossups, bonuses, tossup_errors,
+    bonus_errors).
+
+    A category tag that names nothing in the set's distribution is an error --
+    unless ``category_lookup`` is given (see find_category), in which case the
+    caller has already reported it and the question comes back uncategorized."""
 
     data = [line for line in data if line.strip() != '']
 
@@ -265,9 +303,10 @@ def parse_packet_data(data, question_set):
         # flag stayed set until the end of the box.
         if tossup_flag:
             if (len(question_stack) < 2):
-                # print "Tossups required both a question and answer, but only one item found on stack."
-                tossup = Tossup('', question_stack.pop(), i, '')
-                tossup_errors.append(tossup)
+                # An ANSWER line with nothing above it.
+                tossup_errors.append(InvalidTossup(
+                    'question', question_stack.pop(), len(tossups) + len(tossup_errors) + 1,
+                    reason='This answer line has no question above it.'))
             else:
                 tossup_answer = question_stack.pop()
                 tossup_category = get_category(tossup_answer)
@@ -277,8 +316,10 @@ def parse_packet_data(data, question_set):
                 del question_stack[:]
                 tossup = None
                 try:
-                    tossup = create_tossup(tossup_text, tossup_answer, tossup_category, question_set=question_set)
-                    validate_tossup_category(tossup, tossup_category)
+                    tossup = create_tossup(tossup_text, tossup_answer, tossup_category, question_set=question_set,
+                                           category_lookup=category_lookup)
+                    if category_lookup is None:
+                        validate_tossup_category(tossup, tossup_category)
                     tossup.is_valid()
                     tossups.append(tossup)
                 except InvalidTossup as ex:
@@ -290,14 +331,20 @@ def parse_packet_data(data, question_set):
         # arriving after an answer. A plain line under a part that has no
         # answer yet is that part carrying on, not a new question -- reading it
         # as one broke the bonus in half and lost the rest of the part.
+        # On the last line of the box there is no next question to start, so a
+        # plain line there stays with the bonus -- except a [V10] part, which
+        # is always a question of its own.
         elif bonus_flag and ((not is_answer(this_line) and not is_bpart(this_line)
                               and prev_line_was_answer) or i == len(data) - 1):
-            
+
+            starts_next = i < len(data) - 1 or (
+                prev_line_was_answer and is_vhsl_bpart(this_line))
+
             # If there are still lines to read, the top of the stack represents the first line
             # in the next question.  Otherwise, it's the last part of the bonus and we don't
             # want to pop it
             next_question_line = ''
-            if (i < len(data) - 1):
+            if starts_next:
                 next_question_line = question_stack.pop()
                 
             parts = []
@@ -369,35 +416,50 @@ def parse_packet_data(data, question_set):
             # print parts
             # print answers
 
-            if (i < len(data) - 1):
+            if starts_next:
                 question_stack.append(next_question_line)
 
             bonus = None
             try:
-                bonus = create_bonus(leadin, parts, answers, values, question_type_text=ACF_STYLE_BONUS, category_text=category, question_set=question_set, difficulties=difficulties)
-                validate_bonus_category(bonus, category)                
+                bonus = create_bonus(leadin, parts, answers, values, question_type_text=ACF_STYLE_BONUS, category_text=category, question_set=question_set, difficulties=difficulties, category_lookup=category_lookup)
+                if category_lookup is None:
+                    validate_bonus_category(bonus, category)
                 bonus.is_valid()
                 bonuses.append(bonus)
             except InvalidBonus as ex:
                 # print ex
                 bonus_errors.append(ex)
             bonus_flag = False
+            # The line that ended this bonus may itself be a [V10] part.
+            vhsl_bonus_flag = starts_next and is_vhsl_bpart(this_line)
 
         # special case for vhsl bonuses
         # There isn't a great way to tell VHSL bonuses from other bonuses, so need to require a special
         # bonus part flag of [V10] rahter than just [10]
-        elif vhsl_bonus_flag and (is_answer(this_line) or i == len(data) - 1):
+        elif vhsl_bonus_flag and is_vhsl_bpart(this_line) and any(
+                is_vhsl_bpart(line) for line in question_stack[:-1]):
+            # A second part before the first was answered: the first one is
+            # incomplete, and must not take this one's answer.
+            bonus_errors.append(_unanswered_vhsl_bonus(
+                question_stack[:-1], len(bonuses) + len(bonus_errors) + 1))
+            question_stack[:] = [this_line]
+
+        elif vhsl_bonus_flag and is_answer(this_line):
             answer = question_stack.pop()
-            question = question_stack.pop()
-            question = re.sub(vhsl_bpart_regex, '', question).strip()
+            # Everything above the answer is the question, kept line for line;
+            # leaving any of it on the stack put it into the next question.
+            question = '\n'.join(re.sub(vhsl_bpart_regex, '', line).strip()
+                                 for line in question_stack).strip()
+            del question_stack[:]
             answer = re.sub(ansregex, '', answer).strip()
             category = get_category(answer)
             answer = remove_category(answer)
             
             bonus = None
             try:
-                bonus = create_bonus('', [question], [answer], [], question_type_text=VHSL_BONUS, category_text=category, question_set=question_set)
-                validate_bonus_category(bonus, category)
+                bonus = create_bonus('', [question], [answer], [], question_type_text=VHSL_BONUS, category_text=category, question_set=question_set, category_lookup=category_lookup)
+                if category_lookup is None:
+                    validate_bonus_category(bonus, category)
                 bonus.is_valid()
                 bonuses.append(bonus)
             except InvalidBonus as ex:
@@ -406,6 +468,10 @@ def parse_packet_data(data, question_set):
             vhsl_bonus_flag = False
 
         prev_line_was_answer = is_answer(this_line)
+
+    if vhsl_bonus_flag and question_stack:
+        bonus_errors.append(_unanswered_vhsl_bonus(
+            question_stack, len(bonuses) + len(bonus_errors) + 1))
 
     return tossups, bonuses, tossup_errors, bonus_errors
 
@@ -417,21 +483,13 @@ def validate_bonus_category(bonus, category_text):
     if (category_text is not None and category_text != '' and bonus.category is None):
         raise InvalidBonus('category', category_text, bonus.part1_answer)
 
-def create_tossup(question='', answer='', category_text='', question_type_text='ACF-style tossup', question_set=''):
+def create_tossup(question='', answer='', category_text='', question_type_text='ACF-style tossup', question_set='', category_lookup=None):
     
     question = escape_question_text(question)
     answer = escape_question_text(remove_answer_label(answer))
 
-    categories = DistributionEntry.objects.filter(distribution=question_set.distribution)
-    setCategory = None
-    for category in categories:
-        formattedCategory = category.category + " - " + category.subcategory
-        # print "formattedCategory: " + formattedCategory
-        if (formattedCategory == category_text):
-            # print "setCategory"
-            setCategory = category
-            break
-        
+    setCategory = find_category(category_text, question_set, category_lookup)
+
     questionTypes = QuestionType.objects.all()
     setQuestionType = None
     for questionType in questionTypes:
@@ -442,7 +500,7 @@ def create_tossup(question='', answer='', category_text='', question_type_text='
     tossup = Tossup(tossup_text=question, tossup_answer=answer, category=setCategory, question_type=setQuestionType)
     return tossup
 
-def create_bonus(leadin='', parts=[], answers=[], values=[], question_type_text=ACF_STYLE_BONUS, category_text='', question_set='', difficulties=[]):
+def create_bonus(leadin='', parts=[], answers=[], values=[], question_type_text=ACF_STYLE_BONUS, category_text='', question_set='', difficulties=[], category_lookup=None):
 
     leadin = escape_question_text(leadin)
     sanitizedParts = []
@@ -468,13 +526,7 @@ def create_bonus(leadin='', parts=[], answers=[], values=[], question_type_text=
             setQuestionType = questionType
             break;
 
-    categories = DistributionEntry.objects.filter(distribution=question_set.distribution)
-    setCategory = None
-    for category in categories:
-        formattedCategory = category.category + " - " + category.subcategory
-        if (formattedCategory == category_text):
-            setCategory = category
-            break
+    setCategory = find_category(category_text, question_set, category_lookup)
 
     modifiedAnswers = []
     for answer in answers:

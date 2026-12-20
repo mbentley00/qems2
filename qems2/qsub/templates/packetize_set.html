@@ -120,15 +120,15 @@
                 <td>{{ row.tu_written }}/{{ row.bs_written }}</td>
                 <td>{{ row.rec_tu }}/{{ row.rec_bs }}</td>
                 {% if row.is_top %}
-                <td><input type="number" step="0.1" min="0" class="quota-input top-min-tu" name="row_{{ forloop.counter0 }}_min_tu" value="{{ row.min_tu|default_if_none:'' }}"></td>
-                <td><input type="number" step="0.1" min="0" class="quota-input" name="row_{{ forloop.counter0 }}_max_tu" value="{{ row.max_tu|default_if_none:'' }}"></td>
-                <td><input type="number" step="0.1" min="0" class="quota-input top-min-bs" name="row_{{ forloop.counter0 }}_min_bs" value="{{ row.min_bs|default_if_none:'' }}"></td>
-                <td><input type="number" step="0.1" min="0" class="quota-input" name="row_{{ forloop.counter0 }}_max_bs" value="{{ row.max_bs|default_if_none:'' }}"></td>
+                <td><input type="number" step="0.05" min="0" class="quota-input top-min-tu" name="row_{{ forloop.counter0 }}_min_tu" value="{{ row.min_tu|default_if_none:'' }}"></td>
+                <td><input type="number" step="0.05" min="0" class="quota-input" name="row_{{ forloop.counter0 }}_max_tu" value="{{ row.max_tu|default_if_none:'' }}"></td>
+                <td><input type="number" step="0.05" min="0" class="quota-input top-min-bs" name="row_{{ forloop.counter0 }}_min_bs" value="{{ row.min_bs|default_if_none:'' }}"></td>
+                <td><input type="number" step="0.05" min="0" class="quota-input" name="row_{{ forloop.counter0 }}_max_bs" value="{{ row.max_bs|default_if_none:'' }}"></td>
                 {% else %}
                 <td></td>
-                <td><input type="number" step="0.1" min="0" class="quota-input" name="row_{{ forloop.counter0 }}_max_tu" value="{{ row.max_tu|default_if_none:'' }}" placeholder="no cap"></td>
+                <td><input type="number" step="0.05" min="0" class="quota-input" name="row_{{ forloop.counter0 }}_max_tu" value="{{ row.max_tu|default_if_none:'' }}" placeholder="no cap"></td>
                 <td></td>
-                <td><input type="number" step="0.1" min="0" class="quota-input" name="row_{{ forloop.counter0 }}_max_bs" value="{{ row.max_bs|default_if_none:'' }}" placeholder="no cap"></td>
+                <td><input type="number" step="0.05" min="0" class="quota-input" name="row_{{ forloop.counter0 }}_max_bs" value="{{ row.max_bs|default_if_none:'' }}" placeholder="no cap"></td>
                 {% endif %}
             </tr>
             {% endfor %}

@@ -16,7 +16,7 @@ import re
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.sites.models import Site
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django_comments.models import Comment
@@ -28,7 +28,6 @@ from qems2.qsub.utils import (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS, VHSL_BONUS,
                               QUESTION_CREATE)
 from qems2.qsub import signals as qems_signals
 from qems2.qsub import distribution_lines
-from django.db.models.signals import post_save
 
 
 TOSSUP_HEADER = 'Tossup Question'
@@ -277,9 +276,12 @@ def _user_resolver(fallback_user, create_accounts=True, members=None):
             resolve.unknown.add(username)
         elif user is None:
             try:
-                user = User(username=legacy_username(username), is_active=False)
-                user.set_unusable_password()
-                user.save()
+                # Its own savepoint: on Postgres a failed INSERT leaves the
+                # import's whole transaction unusable until rolled back.
+                with transaction.atomic():
+                    user = User(username=legacy_username(username), is_active=False)
+                    user.set_unusable_password()
+                    user.save()
             except Exception:
                 user = fallback_user
         cache[username] = user
@@ -304,9 +306,16 @@ def _make_legacy_writer(author_name):
     username = '{0}-legacy'.format(base)[:150]
     user = User.objects.filter(username=username).first()
     if user is None:
-        user = User(username=username, first_name=first[:150], last_name=last[:150], is_active=False)
-        user.set_unusable_password()
-        user.save()
+        try:
+            with transaction.atomic():
+                user = User(username=username, first_name=first[:150], last_name=last[:150], is_active=False)
+                user.set_unusable_password()
+                user.save()
+        except IntegrityError:
+            # Another import made the same placeholder in the meantime.
+            user = User.objects.filter(username=username).first()
+            if user is None:
+                raise
     writer, _ = Writer.objects.get_or_create(user=user)
     return writer
 
@@ -487,19 +496,10 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
     created_tossups = []
     created_bonuses = []
 
-    # Suppress the per-save email notifications (and the thread storm they'd
-    # spawn) while bulk-importing.
-    email_receivers = [
-        (qems_signals.email_on_comments, Comment),
-        (qems_signals.email_on_new_tossup, Tossup),
-        (qems_signals.email_on_new_bonus, Bonus),
-    ]
-    for receiver, sender in email_receivers:
-        post_save.disconnect(receiver, sender=sender)
-
     # Search uses Postgres full-text over the maintained search_question_*
     # fields (set in save_question), so there's nothing to index here.
-    try:
+    # No per-save e-mail (nor the thread storm it would spawn) while importing.
+    with qems_signals.suppress_email_notifications():
         with transaction.atomic():
             if target_set is not None:
                 qset = target_set
@@ -553,12 +553,17 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
                             locked=False,
                         )
                         tossup.save_question(edit_type=QUESTION_CREATE, changer=owner)
-                        summary['comments'] += _create_comments(tossup, tossup_ct, site, _cell(row, tmap, 'Comments'), resolve)
-                        summary['tags'] += apply_tags(qset, tossup, True,
-                                                      _cell(row, tmap, 'Tags'), tag_cache)
+                        n_comments = _create_comments(tossup, tossup_ct, site, _cell(row, tmap, 'Comments'), resolve)
+                        n_tags = apply_tags(qset, tossup, True,
+                                            _cell(row, tmap, 'Tags'), tag_cache)
+                    summary['comments'] += n_comments
+                    summary['tags'] += n_tags
                     created_tossups.append(tossup)
                     summary['tossups'] += 1
                 except Exception as ex:
+                    # A tag this row created went with its savepoint; don't
+                    # hand the dead row to the ones after it.
+                    tag_cache.clear()
                     summary['errors'].append('Tossup row skipped: {0}'.format(ex))
 
             for row in sections['bonus']:
@@ -591,12 +596,15 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
                             locked=False,
                         )
                         bonus.save_question(edit_type=QUESTION_CREATE, changer=owner)
-                        summary['comments'] += _create_comments(bonus, bonus_ct, site, _cell(row, bmap, 'Comments'), resolve)
-                        summary['tags'] += apply_tags(qset, bonus, False,
-                                                      _cell(row, bmap, 'Tags'), tag_cache)
+                        n_comments = _create_comments(bonus, bonus_ct, site, _cell(row, bmap, 'Comments'), resolve)
+                        n_tags = apply_tags(qset, bonus, False,
+                                            _cell(row, bmap, 'Tags'), tag_cache)
+                    summary['comments'] += n_comments
+                    summary['tags'] += n_tags
                     created_bonuses.append(bonus)
                     summary['bonuses'] += 1
                 except Exception as ex:
+                    tag_cache.clear()
                     summary['errors'].append('Bonus row skipped: {0}'.format(ex))
 
             # Estimate a packet count from the volume the set now holds
@@ -622,10 +630,6 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
             summary['users_created'] = sum(1 for u in user_cache.values()
                                            if u.id and not u.is_active and u != owner.user)
             summary['legacy_authors'] = len(legacy_author_ids)
-    finally:
-        for receiver, sender in email_receivers:
-            post_save.connect(receiver, sender=sender)
-
     return summary
 
 

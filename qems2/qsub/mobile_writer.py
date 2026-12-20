@@ -13,6 +13,7 @@ copies; this is what holds it to that.
 
 import json
 import re
+import time
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -43,10 +44,11 @@ def _call(system, content, schema, effort='medium', max_tokens=16000):
         raise WriterError('AI features are not configured (no API key).')
     import anthropic
     try:
-        resp = client.beta.messages.create(
+        resp = ai.send(
+            client.beta.messages.create, time.monotonic() + ai.REQUEST_SECONDS,
             model=settings.AI_WRITER_MODEL, max_tokens=max_tokens,
             betas=[_FALLBACK_BETA], fallbacks='default',
-            system=system,
+            system=system + ai.DATA_RULE,
             messages=[{'role': 'user', 'content': content}],
             output_config={'effort': effort,
                            'format': {'type': 'json_schema', 'schema': schema}})
@@ -54,6 +56,8 @@ def _call(system, content, schema, effort='medium', max_tokens=16000):
         raise WriterError('Claude is busy right now. Try again in a minute.')
     except anthropic.APIStatusError as ex:
         raise WriterError('Claude returned an error: {0}'.format(ex.message))
+    except anthropic.APITimeoutError:
+        raise WriterError('Claude took too long to answer. Try again, or ask for less at once.')
     except anthropic.APIConnectionError:
         raise WriterError('Could not reach Claude. Check the connection and try again.')
     if resp.stop_reason == 'refusal':
@@ -183,18 +187,18 @@ def question_text(kind, q):
 def _question_block(kind, q):
     if kind == 'tossup':
         lines = ['[{0}] {1}'.format(i + 1, s) for i, s in enumerate(q['sentences'])]
-        return ('TOSSUP (power mark after sentence {0}):\n{1}\nANSWER: {2}'
-                .format(q['power_after'], '\n'.join(lines), q['answer']))
+        return ai.data_block('question', 'TOSSUP (power mark after sentence {0}):\n{1}\nANSWER: {2}'
+                             .format(q['power_after'], '\n'.join(lines), q['answer']))
     parts = '\n'.join('[part {0}] ({1}) {2}\nANSWER: {3}'.format(
         i + 1, p['difficulty'] or '?', p['text'], p['answer']) for i, p in enumerate(q['parts']))
-    return 'BONUS:\n[leadin] {0}\n{1}'.format(q['leadin'], parts)
+    return ai.data_block('question', 'BONUS:\n[leadin] {0}\n{1}'.format(q['leadin'], parts))
 
 
 def _sources_block(sources):
     if not sources:
         return 'No sources were given.'
-    return '\n\n'.join('<source index="{0}" label="{1}">\n{2}\n</source>'.format(
-        i, s.get('label', ''), s.get('text', '')) for i, s in enumerate(sources))
+    return '\n\n'.join(ai.data_block('source', s.get('text', ''), index=i, label=s.get('label', ''))
+                       for i, s in enumerate(sources))
 
 
 # --- reading screenshots ---------------------------------------------------
@@ -259,7 +263,8 @@ def extract_clues(images, pasted_text=''):
                         'source': {'type': 'base64', 'media_type': media_type, 'data': data}})
     if pasted_text.strip():
         content.append({'type': 'text',
-                        'text': 'Pasted text (transcribe it as the last item):\n' + pasted_text})
+                        'text': 'Pasted text (transcribe it as the last item):\n'
+                                + ai.data_block('source', pasted_text)})
     content.append({'type': 'text', 'text': 'Transcribe, then list the marked clues.'})
     result = _call(_EXTRACT_SYSTEM, content, _EXTRACT_SCHEMA)
 
@@ -306,7 +311,7 @@ _PLAN_SCHEMA = {
 def plan_angles(kind, topic, clues, categories):
     """Two or three answers the clues could be written toward, each with an
     answer line and a category from `categories` (a list of labels)."""
-    clue_lines = '\n'.join('- ' + c for c in clues)
+    clue_lines = ai.data_block('clues', '\n'.join('- ' + c for c in clues))
     content = ('Question type: {0}\nTopic: {1}\nClues:\n{2}\n\nCategories:\n{3}\n\n'
                'Propose answers to write a {0} on. The first should be the topic itself '
                'if it makes a good answer.').format(kind, topic, clue_lines,
@@ -326,7 +331,7 @@ def draft_question(kind, answer_line, clues, sources, max_chars, notes=''):
     content = ('Write a {0} whose answer is: {1}\n\nUse these clues, in whatever order '
                'makes it pyramidal (drop any that are weak or give the answer away too '
                'early):\n{2}\n\nKeep it under {3} characters.{4}\n\nSources:\n{5}').format(
-        kind, answer_line, '\n'.join('- ' + c for c in clues), max_chars,
+        kind, answer_line, ai.data_block('clues', '\n'.join('- ' + c for c in clues)), max_chars,
         ('\n\nWriter\'s notes: ' + notes) if notes else '', _sources_block(sources))
     schema = TOSSUP_SCHEMA if kind == 'tossup' else BONUS_SCHEMA
     return _clean_question(kind, _call(_STYLE + ' ' + _MARKUP, content, schema))
@@ -413,7 +418,8 @@ def lookup(topic, focus, sources, question='', used=()):
     content = ('Topic: {0}\nLooking for: {1}\n{2}{3}\n\nSources:\n{4}').format(
         topic, focus or 'more good clues about the topic',
         ('Question: ' + question + '\n') if question else '',
-        ('Already used in the question:\n' + '\n'.join('- ' + u for u in used) + '\n') if used else '',
+        ('Already used in the question:\n'
+         + ai.data_block('clues', '\n'.join('- ' + u for u in used)) + '\n') if used else '',
         _sources_block(sources))
     result = _call(_LOOKUP_SYSTEM, content, _LOOKUP_SCHEMA, effort='low')
     quotes = []

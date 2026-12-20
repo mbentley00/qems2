@@ -19,6 +19,7 @@ present) is applied server-side by apply_fix(); it is never sent by the client.
 
 import re
 from html import escape as _escape
+from html.entities import name2codepoint
 
 from .utils import strip_markup, parenthetical_has_quotes, ends_with_pg_target
 from .pron_dict import suggest_guide_matches, context_snippet, guide_opener_at
@@ -277,6 +278,16 @@ def _mechanical_issues(label, raw, field):
     return issues
 
 
+# An ampersand the reader sees. Question text is stored with < and > (and, from
+# older imports, quotes and ampersands) as HTML entities, whose own "&" is not
+# one: replacing it turned "x &lt; y" into "x and lt; y". The names are spelled
+# out so that "AT&T;" still counts as an ampersand.
+_ENTITY_BODY = r'(?:#\d+|#[xX][0-9a-fA-F]+|{0});'.format('|'.join(sorted(name2codepoint) + ['apos']))
+_AMPERSAND_PATTERN = r'(?:&amp;|&)(?!{0})'.format(_ENTITY_BODY)
+_AMPERSAND = re.compile(_AMPERSAND_PATTERN)
+_AMPERSAND_SPACED = re.compile(r'\s*' + _AMPERSAND_PATTERN + r'\s*')
+
+
 _CONTRACTIONS = re.compile(
     r"\b(can't|won't|don't|doesn't|didn't|isn't|aren't|wasn't|weren't|hasn't|haven't|"
     r"hadn't|wouldn't|couldn't|shouldn't|mustn't|it's|that's|there's|here's|he's|she's|"
@@ -320,10 +331,10 @@ def _prose_issues(label, raw, field):
             INFO, '{0}: "from this {1}" → prefer "born in this {1}"'.format(label, place),
             'imprecise_from', '{0}|{1}'.format(label, place), None, text, m))
 
-    m = re.search(r'&', text)
+    m = _AMPERSAND.search(text)
     if m:
         issues.append(_issue_at(INFO, '{0}: spell out "and" (not &)'.format(label), 'ampersand', label,
-                                {'field': field, 'op': 'regex', 'pattern': r'\s*&\s*', 'repl': ' and '},
+                                {'field': field, 'op': 'ampersand'},
                                 text, m))
 
     m = re.search(r'\d\s*-\s*\d', text)
@@ -1283,6 +1294,8 @@ def apply_fix(question, fix):
     op = fix.get('op')
     if op == 'regex':
         new = re.sub(fix['pattern'], fix['repl'], text)
+    elif op == 'ampersand':
+        new = _AMPERSAND_SPACED.sub(' and ', text)
     elif op == 'guide':
         # A fix stored before the setting existed has no 'quotes'; the
         # question's own set decides then.

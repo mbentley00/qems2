@@ -5680,9 +5680,17 @@ def type_questions(request, qset_id=None):
                                           'qset': qset,
                                           'user': user})
             else:
-                question_data = request.POST['questions']
-                tossups, bonuses = parse_packet_data(question_data, qset)
-                messages.error(request, form.questions.errors)
+                # (The only way in: text the field itself refuses, such as a
+                # pasted null character.)
+                dist_entries = qset.setwidedistributionentry_set.all().order_by(
+                    'dist_entry__category', 'dist_entry__subcategory')
+                return render(request, 'type_questions.html',
+                              {'user': user,
+                               'qset': qset,
+                               'form': form,
+                               'dist_entries': dist_entries,
+                               'message': ' '.join(form.errors.get('questions', [])),
+                               'message_class': 'alert-box alert'})
 
         else:
             tossups = None
@@ -5741,9 +5749,8 @@ def type_questions_edit(request, question_type, question_id):
                                           'qset': qset,
                                           'user': user})
             else:
-                question_data = request.POST['questions']
-                tossups, bonuses = parse_packet_data(question_data, qset)
-                messages.error(request, form.questions.errors)
+                messages.error(request, ' '.join(form.errors.get('questions', [])))
+                return HttpResponseRedirect('/type_questions/{0}/'.format(qset.id))
 
         else:
             tossups = None
@@ -9234,10 +9241,10 @@ def get_packetization_rows(qset):
             'bs_written': node['bs_written'],
             'rec_tu': rec_tu,
             'rec_bs': rec_bs,
-            'min_tu': entry.min_tossups if entry else (rec_tu if is_top else None),
-            'max_tu': entry.max_tossups if entry else _sub_default(rec_tu, is_top),
-            'min_bs': entry.min_bonuses if entry else (rec_bs if is_top else None),
-            'max_bs': entry.max_bonuses if entry else _sub_default(rec_bs, is_top),
+            'min_tu': _quota_number(entry.min_tossups) if entry else (rec_tu if is_top else None),
+            'max_tu': _quota_number(entry.max_tossups) if entry else _sub_default(rec_tu, is_top),
+            'min_bs': _quota_number(entry.min_bonuses) if entry else (rec_bs if is_top else None),
+            'max_bs': _quota_number(entry.max_bonuses) if entry else _sub_default(rec_bs, is_top),
         })
     return rows
 
@@ -9257,6 +9264,10 @@ def _sub_default(recommended, is_top):
         return recommended
     return recommended or None
 
+def _quota_number(value):
+    """A saved quota as the table shows it: 1.5, not 1.50."""
+    return None if value is None else Decimal(distribution_lines.fmt(value))
+
 def _parse_quota_value(raw):
     raw = (raw or '').strip()
     if raw == '':
@@ -9265,9 +9276,13 @@ def _parse_quota_value(raw):
         value = Decimal(raw)
     except InvalidOperation:
         raise ValueError('"{0}" is not a number'.format(raw))
+    if not value.is_finite():
+        raise ValueError('"{0}" is not a number'.format(raw))
     if value < 0:
         raise ValueError('Quota values cannot be negative')
-    return value
+    if value >= 1000:
+        raise ValueError('"{0}" is too large for a per-packet quota'.format(raw))
+    return value.quantize(Decimal('0.01'))
 
 @login_required
 def packetize_set(request, qset_id):
@@ -10622,8 +10637,8 @@ def _packet_mp3_params(request, packet_id):
     voice = request.GET.get('voice') or DEFAULT_VOICE
     if voice not in NATURAL_VOICES:
         voice = DEFAULT_VOICE
-    tossups = list(packet.tossup_set.order_by('question_number'))
-    bonuses = list(packet.bonus_set.order_by('question_number'))
+    tossups = list(packet.tossup_set.select_related('question_set').order_by('question_number'))
+    bonuses = list(packet.bonus_set.select_related('question_set').order_by('question_number'))
     return packet, qset, tossups, bonuses, interleaved, include_answers, voice
 
 
@@ -10644,7 +10659,7 @@ def packet_mp3(request, packet_id):
     if packet_status(packet, tossups, bonuses, interleaved, include_answers, voice) == 'ready':
         order_label = 'interleaved' if interleaved else 'grouped'
         filename = '{0} ({1}).mp3'.format(packet.packet_name, order_label)
-        with open(cache_file(packet.id, interleaved, include_answers, voice), 'rb') as f:
+        with open(cache_file(packet, tossups, bonuses, interleaved, include_answers, voice), 'rb') as f:
             response = HttpResponse(f.read(), content_type='audio/mpeg')
         response['Content-Disposition'] = content_disposition_header(True, re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', filename))
         return response
@@ -10672,7 +10687,7 @@ def packet_mp3_status(request, packet_id):
     status = packet_status(packet, tossups, bonuses, interleaved, include_answers, voice)
     data = {'status': status}
     if status == 'error':
-        data['message'] = error_message(packet.id, interleaved, include_answers, voice) or \
+        data['message'] = error_message(packet, tossups, bonuses, interleaved, include_answers, voice) or \
             'generation failed'
     response = JsonResponse(data)
     # Never cache status — each poll must reflect the live generation state.

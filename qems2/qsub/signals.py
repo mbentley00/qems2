@@ -1,6 +1,7 @@
 import re
 import sys
 import threading
+from contextlib import contextmanager
 
 from django.contrib.auth.models import User
 from django.dispatch import receiver
@@ -18,6 +19,28 @@ from qems2.qsub.models import (Tossup, Bonus, Writer, WriterQuestionSetSettings,
 
 # @username mention (Django usernames: letters/digits and . @ + - _)
 _MENTION_RE = re.compile(r'@([\w.@+\-]+)')
+
+
+_suppressed = threading.local()
+
+
+@contextmanager
+def suppress_email_notifications():
+    """No new-question or new-comment e-mail for what this thread saves inside
+    the block. For bulk imports.
+
+    Per thread, so everyone else's notifications keep going out while an import
+    runs, and nested or overlapping imports can't switch each other's back on --
+    which disconnecting the receivers, a process-wide change, did."""
+    _suppressed.depth = getattr(_suppressed, 'depth', 0) + 1
+    try:
+        yield
+    finally:
+        _suppressed.depth -= 1
+
+
+def _emails_suppressed():
+    return getattr(_suppressed, 'depth', 0) > 0
 
 
 @receiver(post_save, sender=Comment)
@@ -113,7 +136,7 @@ def _without_discord_optouts(mail_set):
 
 @receiver(post_save, sender=Comment)
 def email_on_comments(sender, instance, created, **kwargs):
-    if not created:
+    if not created or _emails_suppressed():
         return
     try:
         target = instance.content_object
@@ -290,11 +313,11 @@ def _email_on_new_question(instance):
 
 @receiver(post_save, sender=Tossup)
 def email_on_new_tossup(sender, instance, created, **kwargs):
-    if created:
+    if created and not _emails_suppressed():
         _email_on_new_question(instance)
 
 
 @receiver(post_save, sender=Bonus)
 def email_on_new_bonus(sender, instance, created, **kwargs):
-    if created:
+    if created and not _emails_suppressed():
         _email_on_new_question(instance)

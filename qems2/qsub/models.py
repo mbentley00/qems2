@@ -1513,15 +1513,17 @@ class SetWideDistributionEntry(models.Model):
 # used by auto-packetization.  Values are per-packet and may be fractional:
 # min/max of 1.5 tossups and 1.5 bonuses means each packet gets 3 questions
 # from the category, sometimes 2 tossups + 1 bonus, sometimes the reverse.
+# Two decimal places, like DistributionLine, whose quarter counts (1.25 a
+# packet) are copied here.
 class PacketizationEntry(models.Model):
 
     question_set = models.ForeignKey(QuestionSet, on_delete=models.CASCADE)
     path = models.CharField(max_length=500)
     depth = models.PositiveIntegerField(default=0)
-    min_tossups = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
-    max_tossups = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
-    min_bonuses = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
-    max_bonuses = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    min_tossups = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    max_tossups = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    min_bonuses = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    max_bonuses = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
 
     def __str__(self):
         return '{0!s}: {1!s}'.format(self.question_set, self.path)

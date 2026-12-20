@@ -794,6 +794,9 @@ def auto_packetize(qset, num_packets, tossups_per_packet, bonuses_per_packet,
     extras_packet = get_or_create_extras_packet(qset, created_by)
     extras_target = PacketTarget(extras_packet, len(targets))
     extras_target.pool_of = pools
+    # Extras holds what is left over and owes no category anything, so the
+    # shortfall checks below look at the real packets only.
+    regular_targets = list(targets)
     for question, parts in still_tu:
         extras_target.take(question, parts, 'tu')
     for question, parts in still_bs:
@@ -858,7 +861,7 @@ def auto_packetize(qset, num_packets, tossups_per_packet, bonuses_per_packet,
             minimum = quota.get(min_key)
             if not minimum:
                 continue
-            short = [t.packet.packet_name for t in targets[:-1] if count(t) < minimum]
+            short = [t.packet.packet_name for t in regular_targets if count(t) < minimum]
             if short:
                 report['warnings'].append(
                     '{0}: {1} packet(s) have fewer than {2} {3}: {4}'.format(
@@ -866,6 +869,7 @@ def auto_packetize(qset, num_packets, tossups_per_packet, bonuses_per_packet,
                         ', '.join(short[:5]) + ('...' if len(short) > 5 else '')))
 
     # Report quota shortfalls at the top level
+    from qems2.qsub.distribution_lines import fmt
     for path, quota in sorted(quotas.items(), key=lambda kv: str(kv[0])):
         if len(path) != 1:
             continue
@@ -876,8 +880,8 @@ def auto_packetize(qset, num_packets, tossups_per_packet, bonuses_per_packet,
             label = 'tossups' if qtype == 'tu' else 'bonuses'
 
             # Set-wide: did the category get its intended share of regular slots?
-            intended = int(round(float(minimum) * len(targets)))
-            placed = sum(t.counts(qtype).get(path, 0) for t in targets)
+            intended = int(round(float(minimum) * len(regular_targets)))
+            placed = sum(t.counts(qtype).get(path, 0) for t in regular_targets)
             if placed < intended:
                 report['warnings'].append(
                     '{0}: only {1} of the intended {2} regular {3} were placed '
@@ -885,12 +889,12 @@ def auto_packetize(qset, num_packets, tossups_per_packet, bonuses_per_packet,
                         ' - '.join(path), placed, intended, label))
 
             floor_min = int(float(minimum))
-            short = [t.packet.packet_name for t in targets
+            short = [t.packet.packet_name for t in regular_targets
                      if t.counts(qtype).get(path, 0) < floor_min]
             if short:
                 report['warnings'].append(
                     '{0}: {1} packet(s) below the minimum of {2} {3} ({4})'.format(
-                        ' - '.join(path), len(short), minimum, label,
+                        ' - '.join(path), len(short), fmt(minimum), label,
                         ', '.join(short[:5]) + ('...' if len(short) > 5 else '')))
 
     return report
