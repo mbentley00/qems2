@@ -151,6 +151,20 @@
 </div>
 {% endfor %}
 
+{% if can_edit and unused %}
+<div class="sd-card" id="sd-unused">
+    <h4 class="sd-card-title">Unused categories</h4>
+    <form method="post" action="/set_distribution/{{ qset.id }}/unused/"
+          onsubmit="return confirm('Delete the ticked categories? This can\'t be undone.');">
+        {% csrf_token %}
+        <div class="sd-unused-list">
+            {% for u in unused %}<label class="sd-check"><input type="checkbox" name="entry" value="{{ u.id }}" checked> {{ u.path }}</label>{% endfor %}
+        </div>
+        <button type="submit" class="button alert small">Delete selected</button>
+    </form>
+</div>
+{% endif %}
+
 {% if can_edit %}
 <div class="sd-card" id="sd-bring-tags">
     <h4 class="sd-card-title">Bring tags from another set</h4>
@@ -198,6 +212,8 @@
 .sd-title { margin-bottom: 4px; }
 .sd-lede { margin: 0; color: #555a68; max-width: 760px; }
 .sd-head-actions { display: flex; gap: 8px; }
+.sd-unused-list { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 12px; }
+.sd-unused-list label { margin: 0; }
 .sd-head-actions .button { margin: 0; }
 .sd-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .sd-size { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }

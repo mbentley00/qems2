@@ -3256,6 +3256,7 @@ def _add_initial(user, qset, question_type_id, requested=None):
     return initial
 
 
+@login_required
 def add_tossups(request, qset_id, packet_id=None):
     user = request.user.writer
     qset = QuestionSet.objects.get(id=qset_id)
@@ -5188,7 +5189,10 @@ def distributions (request):
     # Archived ones last, so the list reads as what you are using followed by
     # what you are keeping; both are still here, since this is the page you
     # come to to bring one back.
+    # A set's own copy is edited on that set's Distribution page, so it is
+    # left out here.
     dists = list(Distribution.objects.filter(id__in=mine_ids)
+                 .exclude(owner_set__per_packet_distribution=True)
                  .select_related('created_by__user').order_by('archived', 'name'))
     # Who made it, what is built on it, and whether it could be deleted --
     # the three things the list could not say before.

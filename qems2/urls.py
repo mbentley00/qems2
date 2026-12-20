@@ -221,6 +221,7 @@ urlpatterns = [
     re_path(r'^set_distribution/(?P<qset_id>[0-9]+)/$', distribution_views.set_distribution),
     re_path(r'^set_distribution/(?P<qset_id>[0-9]+)/paste/$', distribution_views.set_distribution_paste),
     re_path(r'^set_distribution/(?P<qset_id>[0-9]+)/tags/$', distribution_views.set_distribution_tags),
+    re_path(r'^set_distribution/(?P<qset_id>[0-9]+)/unused/$', distribution_views.remove_unused_categories),
     re_path(r'^set_distribution/(?P<qset_id>[0-9]+)/revert/$', distribution_views.revert_distribution),
     re_path(r'^switch_distribution/(?P<qset_id>[0-9]+)/$', distribution_views.switch_distribution),
 

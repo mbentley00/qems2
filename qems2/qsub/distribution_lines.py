@@ -33,7 +33,7 @@ from django.db import transaction
 from django.db.models import Count
 
 from qems2.qsub.models import (
-    Bonus, CategorySuperGroup, CategoryTag, Distribution, DistributionEntry,
+    Bonus, CategoryComment, CategorySuperGroup, CategoryTag, Distribution, DistributionEntry,
     DistributionLine, DistributionLineItem, EditorTag, PacketizationEntry,
     PerCategoryWriterSettings, QuestionSet, SetWideDistributionEntry,
     TieBreakDistributionEntry, Tossup, Writer)
@@ -520,6 +520,60 @@ def unbudgeted(qset):
             continue
         out[top[0]] = out.get(top[0], 0) + counts.get(e.id, 0)
     return sorted(out.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+
+
+def unused_categories(qset):
+    """The set's categories that no line asks for and nothing uses: no
+    question filed in them (in any set), none in a sub-category under them,
+    and no tag, category comment or subject editor at or below them."""
+    entries = set_entries(qset)
+    ids = [e.id for e in entries]
+    filed = set(Tossup.objects.filter(category_id__in=ids).values_list('category_id', flat=True))
+    filed |= set(Bonus.objects.filter(category_id__in=ids).values_list('category_id', flat=True))
+    covered = {c.lower() for line in qset.distribution_lines.all() for c in line.category_list()}
+
+    def low(parts):
+        return tuple(p.lower() for p in parts)
+
+    named = [low(path_parts(p)) for p in
+             list(CategoryTag.objects.filter(question_set=qset).values_list('category_path', flat=True))
+             + list(CategoryComment.objects.filter(question_set=qset).values_list('category_path', flat=True))
+             + list(EditorTag.objects.filter(question_set=qset).values_list('category', flat=True))
+             if p]
+    held = set()
+    for e in entries:
+        if e.id in filed:
+            parts = low(entry_parts(e))
+            held.update(parts[:i] for i in range(1, len(parts) + 1))
+    out = []
+    for e in entries:
+        parts = low(entry_parts(e))
+        if not parts or parts[0] in covered or parts in held:
+            continue
+        if any(n[:len(parts)] == parts for n in named):
+            continue
+        out.append(e)
+    return sorted(out, key=lambda e: entry_path(e).lower())
+
+
+def delete_unused(qset, entry_ids):
+    """Delete the categories among `entry_ids` that are still unused. A set on
+    a shared distribution gets its own copy first, so no other set loses a
+    category. Returns how many were deleted."""
+    def key(e):
+        return tuple(p.lower() for p in entry_parts(e))
+
+    with transaction.atomic():
+        chosen = {key(e) for e in unused_categories(qset) if e.id in entry_ids}
+        if not chosen:
+            return 0
+        give_set_own_distribution(qset)
+        qset.refresh_from_db()
+        gone = [e for e in unused_categories(qset) if key(e) in chosen]
+        for e in gone:
+            e.delete()
+        derive(qset)
+    return len(gone)
 
 
 def written_by_line(qset, lines):

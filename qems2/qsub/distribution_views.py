@@ -322,7 +322,11 @@ def _page_context(qset, writer, lines, posted=False):
             ctx['tiebreak_per_set'] = '= {0} / {1} across {2} packets'.format(
                 totals['set']['tu']['tiebreak_asked'], totals['set']['bs']['tiebreak_asked'], qset.num_packets)
         ctx['whole_set_tags'] = [{'tag': t, 'p': p} for t, p in tags.get('', [])]
-        ctx['unbudgeted'] = dl.unbudgeted(qset)
+        ctx['unused'] = [{'id': e.id, 'path': dl.entry_path(e)} for e in dl.unused_categories(qset)]
+        unused_tops = {dl.path_parts(u['path'])[0].lower() for u in ctx['unused']}
+        # An empty one is listed under Unused categories instead.
+        ctx['unbudgeted'] = [(name, n) for name, n in dl.unbudgeted(qset)
+                             if n or name.lower() not in unused_tops]
         ctx['size_ok'] = (totals['set']['tu']['per_packet'] == qset.tossups_per_packet and
                           (qset.tossups_only or totals['set']['bs']['per_packet'] == qset.bonuses_per_packet))
     ctx['tag_sources'] = [s for s in _member_sets(writer) if s.id != qset.id
@@ -393,6 +397,26 @@ def set_distribution(request, qset_id):
                          'extras_tu': qset.extra_tossups, 'extras_bs': qset.extra_bonuses},
                 'form_packets': qset.num_packets})
     return render(request, 'set_distribution.html', ctx)
+
+
+@login_required
+def remove_unused_categories(request, qset_id):
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['POST'])
+    qset = get_object_or_404(QuestionSet, id=qset_id)
+    writer = request.user.writer
+    owner, editor, member = _roles(qset, writer)
+    if not editor:
+        return _deny(request, 'Only the set\'s editors can change its distribution.')
+    ids = {_int(v, 0) for v in request.POST.getlist('entry')}
+    deleted = dl.delete_unused(qset, ids)
+    cache.clear()
+    if deleted:
+        messages.success(request, 'Deleted {0} unused categor{1}.'.format(
+            deleted, 'y' if deleted == 1 else 'ies'))
+    else:
+        messages.warning(request, 'Nothing was deleted.')
+    return HttpResponseRedirect('/set_distribution/{0}/'.format(qset.id))
 
 
 @login_required

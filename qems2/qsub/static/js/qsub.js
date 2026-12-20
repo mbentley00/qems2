@@ -54,6 +54,25 @@ $(function () {
             if ($(this).is(WORDED)) { headers[i] = {sorter: 'text'}; }
         });
         $(this).tablesorter({widthFixed: false, textExtraction: sortText, headers: headers});
+
+        // Length starts with the longest. The sorter has one starting order for
+        // a whole table; an odd `count` is what makes a header's next click
+        // descending. Sorting by another column starts it over.
+        var table = this;
+        var $length = $(this).find('thead th').filter(function() {
+            return $.trim($(this).text()) === 'Length';
+        });
+        function longestFirst() {
+            $length.each(function() {
+                var column = this.column;
+                var sorted = _.some(table.config.sortList, function(s) { return s[0] === column; });
+                if (!sorted) { this.count = 1; }
+            });
+        }
+        if ($length.length) {
+            longestFirst();
+            $(this).on('sortEnd', longestFirst);
+        }
     });
 
     // Make columns of some tables the same width
