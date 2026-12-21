@@ -472,6 +472,52 @@ def comment_html(comment):
         formatted)
     return mark_safe(highlighted)
 
+# A speaker is a name of up to three words, not a sentence that has a colon in it.
+_SPEAKER_RE = re.compile(r'^([^\s:]{1,25}(?: [^\s:]{1,25}){0,2}):\s+(\S.*)$')
+DIGEST_LINES = 3
+DIGEST_CHARS = 320
+ELLIPSIS = '…'
+
+
+def _digest_line(line):
+    """One line of a comment, with a leading "Name:" in bold: the Discord bot
+    posts a whole playtest thread as one comment, a line per message."""
+    m = _SPEAKER_RE.match(line)
+    if m:
+        return '<div class="cd-line"><span class="cd-who">{0}:</span> {1}</div>'.format(
+            escape(m.group(1)), comment_html(m.group(2)))
+    return '<div class="cd-line">{0}</div>'.format(comment_html(line))
+
+
+@register.filter(name='comment_digest')
+def comment_digest(comment):
+    """A comment for a list of many: the first few lines, the rest behind
+    "Show N more". A long single paragraph is cut at a word near DIGEST_CHARS."""
+    lines = [l.strip() for l in (comment or '').splitlines() if l.strip()]
+    shown, rest, used, split = [], [], 0, False
+    for line in lines:
+        if rest or len(shown) >= DIGEST_LINES or (shown and used + len(line) > DIGEST_CHARS):
+            rest.append(line)
+            continue
+        if len(line) > DIGEST_CHARS + 80:
+            cut = line.rfind(' ', 0, DIGEST_CHARS)
+            cut = cut if cut > 0 else DIGEST_CHARS
+            shown.append(line[:cut] + ELLIPSIS)
+            rest.append(ELLIPSIS + line[cut:].lstrip())
+            split = True
+            continue
+        shown.append(line)
+        used += len(line)
+    out = ''.join(_digest_line(l) for l in shown)
+    if rest:
+        more = len(rest) - (1 if split else 0)
+        label = '{0} more line{1}'.format(more, '' if more == 1 else 's') if more else 'more'
+        out += ('<details class="cd-more"><summary><span class="cd-open">Show {0}</span>'
+                '<span class="cd-close">Show less</span></summary>{1}</details>').format(
+                    label, ''.join(_digest_line(l) for l in rest))
+    return mark_safe('<div class="comment-digest">{0}</div>'.format(out))
+
+
 @register.filter(name='tossup_html')
 def tossup_html(tossup):
     return mark_safe(tossup.to_html())

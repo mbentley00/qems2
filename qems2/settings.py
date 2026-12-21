@@ -246,6 +246,7 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'allauth.account.middleware.AccountMiddleware',
     'qems2.qsub.usage.UsageMiddleware',
+    'qems2.qsub.missing.MissingObjectIsNotFound',
 ]
 
 # Usage instrumentation (qsub/usage.py, /usage/). Off under `manage.py test`

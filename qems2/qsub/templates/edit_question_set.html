@@ -703,7 +703,7 @@
                             {% if not comment.is_removed %}
                                 <tr>
                                     <td>{{ comment.comment|commenter_short_name }}</td>
-                                    <td>{{ comment.comment.comment|comment_html }}</td>
+                                    <td>{{ comment.comment.comment|comment_digest }}</td>
                                     <td>{% if comment.question_type == "packet" %}<span class="packet-comment-badge" title="A comment on the packet itself, not on one question">Packet</span> {% endif %}<a href="/edit_{{ comment.question_type }}/{{ comment.question_id }}">{{ comment.question_text|safe }}</a></td>
                                     <td>{{ comment.comment.submit_date|to_short_datetime }}</td>
                                 </tr>
