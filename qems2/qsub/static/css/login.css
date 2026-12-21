@@ -127,6 +127,9 @@
 .auth-links a { font-size: 0.84rem; color: var(--qx-muted, #8a8f9c); }
 .auth-links a:hover { color: var(--qx-primary, #6d28d9); }
 .small-below { margin: 0; }
+/* The sign-up field only bots fill in. allauth pushes the input far off to the
+   side, which would stretch the page if this didn't clip it. */
+.auth-trap { position: absolute; width: 1px; height: 1px; overflow: hidden; }
 
 .auth-footnote {
     margin: 14px 0 0;

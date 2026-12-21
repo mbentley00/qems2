@@ -1,0 +1,7 @@
+{% comment %}Nothing the person typed goes in here: bots sign up with strangers' addresses to have their text mailed out.{% endcomment %}{% autoescape off %}Someone signed up for {{ current_site.name }} ({{ current_site.domain }}) with this email address.
+
+If it was you, confirm it here:
+
+{{ activate_url }}
+
+If not, ignore this message.{% endautoescape %}

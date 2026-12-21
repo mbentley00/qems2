@@ -1,0 +1,22 @@
+{% extends "base-login.html" %}
+
+{% block title %}Confirm Your Email - QEMS3{% endblock %}
+
+{% block content %}
+<h4>Confirm your email</h4>
+{% if confirmation and can_confirm %}
+<p>{{ email }}</p>
+<form method="post" action="{% url 'account_confirm_email' confirmation.key %}">
+    {% csrf_token %}
+    {{ redirect_field }}
+    <button type="submit" class="button primary expand">Confirm</button>
+</form>
+{% elif confirmation %}
+<div class="alert-box alert">Another account already uses {{ email }}.</div>
+{% else %}
+<div class="alert-box alert">This link has expired. Sign in to get a new one.</div>
+{% endif %}
+<div class="auth-links">
+    <a href="{% url 'account_login' %}">Back to sign in</a>
+</div>
+{% endblock %}

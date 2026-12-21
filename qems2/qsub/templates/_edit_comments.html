@@ -95,6 +95,8 @@ inserts itself after it), .reply-form#reply-form-<id>, .add-comment-form.
         {% endwith %}
     {% endfor %}
 
+    {% include "_resolved_toggle.html" %}
+
     {% if not thread_data.count %}
     <p class="ec-empty">No comments on this question yet.</p>
     {% endif %}

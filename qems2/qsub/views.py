@@ -2720,8 +2720,9 @@ def pickable_writers():
     current accounts only. Imported sets create inactive "-legacy" placeholder
     accounts so old questions keep their author's name; those are attribution,
     not people, and must not turn up in a picker (older imports made the
-    placeholder without the inactive flag, so both marks are checked)."""
-    return (Writer.objects.filter(user__is_active=True)
+    placeholder without the inactive flag, so both marks are checked). Nor are
+    new accounts that haven't confirmed their email address."""
+    return (Writer.objects.filter(user__is_active=True, email_unconfirmed=False)
             .exclude(user__username__endswith='-legacy')
             .select_related('user'))
 
@@ -7259,11 +7260,42 @@ def export_question(request, question_type, question_id, output_format):
     return response
 
 
+PACKET_EXPORTS = {'yapp-json': 'yapp-json', 'yapp2-json': 'yapp2-json',
+                  'docx': 'docx-packetized', 'pdf': 'pdf'}
+
+
+@login_required
+def export_one_packet(request, packet_id, output_format):
+    """Download one packet as a single file: the file the set's own packetized
+    export puts in its zip for that packet."""
+    packet = get_object_or_404(Packet.objects.select_related('question_set'), id=packet_id)
+    qset = packet.question_set
+    user = request.user.writer
+    if not (qset.is_owner(user) or user in qset.editor.all()):
+        return render(request, 'failure.html',
+                      {'message': 'Only an owner or editor can export a packet.',
+                       'message_class': 'alert-box alert'})
+    return _export_question_set(request, qset, PACKET_EXPORTS[output_format], 'editor', only_packet=packet)
+
+
 @login_required
 def export_question_set(request, qset_id, output_format):
-    user = request.user.writer
     qset = QuestionSet.objects.get(id=qset_id)
-    role = get_role_no_owner(user, qset)
+    return _export_question_set(request, qset, output_format,
+                                get_role_no_owner(request.user.writer, qset))
+
+
+def _export_question_set(request, qset, output_format, role, only_packet=None):
+    """The whole set in one of its export formats or, with `only_packet`, that
+    packet's file alone (packetized formats only)."""
+    user = request.user.writer
+
+    def one_file(content, content_type, extension, label=''):
+        name = '{0} - {1}{2}.{3}'.format(qset.name, only_packet.packet_name, label, extension)
+        response = HttpResponse(content, content_type=content_type)
+        response['Content-Disposition'] = content_disposition_header(
+            True, re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', name))
+        return response
 
     tossup_content_type_id = ContentType.objects.get_for_model(Tossup).id
     bonus_content_type_id = ContentType.objects.get_for_model(Bonus).id
@@ -7409,7 +7441,9 @@ def export_question_set(request, qset_id, output_format):
                         return request.GET.get(name) == '1'
                     return default
 
-                include_comments = _export_opt('comments', True)
+                # One packet is exported to be read in a room, like the packetized
+                # form's defaults: no comments, smart quotes.
+                include_comments = _export_opt('comments', only_packet is None)
                 include_writers = _export_opt('writers', True)
                 include_editors = _export_opt('editors', True)
                 include_ids = _export_opt('ids', True)
@@ -7419,7 +7453,7 @@ def export_question_set(request, qset_id, output_format):
                 # writers/editors block is opt-in.
                 include_credits = _export_opt(
                     'credits', bool((qset.packet_credits or qset.first_packet_credits).strip()))
-                smart_quotes = _export_opt('smartq', False)
+                smart_quotes = _export_opt('smartq', only_packet is not None)
                 # Category tag names beside each question. The set says whether
                 # they belong in a packet at all; the options form can drop them
                 # from one export without changing the set.
@@ -7432,7 +7466,8 @@ def export_question_set(request, qset_id, output_format):
                 quoted_guides = qset.guides_require_quotes
                 # Interlaced: tossup 1, bonus 1, tossup 2, bonus 2 … the reading
                 # order at a tournament, instead of all tossups then all bonuses.
-                interlace = _export_opt('interlace', False)
+                interlace = _export_opt('interlace', only_packet is not None
+                                        and request.GET.get('interlace') == '1')
 
                 def question_meta(q):
                     """Attribution line in the standard QEMS packet format:
@@ -7868,6 +7903,20 @@ def export_question_set(request, qset_id, output_format):
                     packets = sorted(Packet.objects.filter(question_set=qset),
                                      key=_packet_sort_key)
 
+                    if only_packet is not None:
+                        tus, bos = [list(
+                            model.objects.filter(packet=only_packet, question_set=qset)
+                            .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
+                            .order_by('question_number')) for model in (Tossup, Bonus)]
+                        document = new_docx()
+                        document.add_heading('{0} {1}'.format(qset.name, only_packet.packet_name), level=1)
+                        add_front_matter_to_doc(document, only_packet, first=(packets[0] == only_packet))
+                        add_careful_notes_to_doc(document, tus, bos)
+                        write_all_questions_to_doc(document, tus, bos)
+                        return one_file(
+                            save_docx_bytes(document),
+                            'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx')
+
                     packet_tus, packet_bos = [], []
                     for packet in packets:
                         packet_tus.append(list(
@@ -7993,7 +8042,7 @@ def export_question_set(request, qset_id, output_format):
                 yapp_version = 2 if output_format == "yapp2-json" else 1
                 # Interlacing is a YAPP2 `readingOrder`; plain YAPP has no way to
                 # say it, so the option is quietly ignored there.
-                yapp_interlace = (request.GET.get('opts') == '1'
+                yapp_interlace = ((request.GET.get('opts') == '1' or only_packet is not None)
                                   and request.GET.get('interlace') == '1')
                 # Tag names ride along in each question's metadata string, which
                 # is what a YAPP reader shows after the answer.
@@ -8014,14 +8063,21 @@ def export_question_set(request, qset_id, output_format):
                 # (name, tossups, bonuses) groups: one per packet, plus a trailing
                 # group for any questions that aren't in a packet.
                 groups = []
-                for packet in sorted(Packet.objects.filter(question_set=qset),
-                                     key=_packet_sort_key):
+                for packet in ([only_packet] if only_packet is not None else
+                               sorted(Packet.objects.filter(question_set=qset), key=_packet_sort_key)):
                     groups.append((
                         packet.packet_name,
                         list(Tossup.objects.filter(packet=packet, question_set=qset)
                              .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number')),
                         list(Bonus.objects.filter(packet=packet, question_set=qset)
                              .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))))
+                if only_packet is not None:
+                    name, tus, bos = groups[0]
+                    payload = yapp_export.packet_to_yapp(
+                        tus, bos, version=yapp_version, name=name if yapp_version >= 2 else None,
+                        interlace=yapp_interlace, tag_names=yapp_tag_names)
+                    return one_file(json.dumps(payload, ensure_ascii=False, indent=2), 'application/json',
+                                    'json', ' - YAPP2' if yapp_version >= 2 else ' - YAPP')
                 unpacketed_tus = list(
                     Tossup.objects.filter(packet__isnull=True, question_set=qset)
                     .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
@@ -8070,7 +8126,8 @@ def export_question_set(request, qset_id, output_format):
                     (qset.packet_credits or qset.first_packet_credits).strip())
                 pdf_opts = {'writers': _o('writers', True), 'editors': _o('editors', True),
                             'ids': _o('ids', True), 'credits': _o('credits', _has_written_credits),
-                            'interlace': _o('interlace', False)}
+                            'interlace': _o('interlace', only_packet is not None
+                                            and request.GET.get('interlace') == '1')}
                 pdf_opts['tag_names'] = (
                     _tag_names_by_question(qset, for_output=True)
                     if _o('ctags', qset.export_category_tags) else {})
@@ -8083,6 +8140,9 @@ def export_question_set(request, qset_id, output_format):
                 groups = []
                 packets_in_order = sorted(Packet.objects.filter(question_set=qset),
                                           key=_packet_sort_key)
+                first_packet = packets_in_order[0] if packets_in_order else None
+                if only_packet is not None:
+                    packets_in_order = [only_packet]
                 for packet in packets_in_order:
                     groups.append((
                         packet.packet_name,
@@ -8094,7 +8154,7 @@ def export_question_set(request, qset_id, output_format):
                               .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
                 unp_bo = list(Bonus.objects.filter(packet__isnull=True, question_set=qset)
                               .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
-                if unp_tu or unp_bo:
+                if only_packet is None and (unp_tu or unp_bo):
                     groups.append(('Unpacketed', unp_tu, unp_bo))
                     packets_in_order.append(None)
 
@@ -8130,12 +8190,14 @@ def export_question_set(request, qset_id, output_format):
                         packet = packets_in_order[gi] if gi < len(packets_in_order) else None
                         # The owner's own credits, if they wrote any, in place of the
                         # generated ones; then this packet's note.
-                        written = (qset.credits_for_packet(packet, first=(gi == 0))
+                        written = (qset.credits_for_packet(packet, first=(packet == first_packet))
                                    if pdf_opts['credits'] else '')
                         note = (packet.header_note or '').strip() if packet is not None else ''
                         pdf_bytes = pdf_export.build_packetized_pdf(
                             qset.name, [group], pdf_opts, credits=credits,
                             front_matter=[t for t in (written, note) if t])
+                        if only_packet is not None:
+                            return one_file(pdf_bytes, 'application/pdf', 'pdf')
                         base = _safe_filename(group[0])
                         fname = base
                         n = 2
@@ -10601,10 +10663,33 @@ def view_packet(request, packet_id):
     next_packet = siblings[index + 1] if index + 1 < len(siblings) else None
 
     from .audio import VOICE_CHOICES
+    # What the Copy button puts on the clipboard: the packet as it reads,
+    # numbered, with the writer and category under each question as in the
+    # Word export. Plain markup; the page's script inlines the styles so Word
+    # and Google Docs keep them.
+    def _copy_html(question, number):
+        body = question.to_html()
+        if body.startswith('<p>'):
+            body = body[3:]
+        meta = ', '.join(x for x in (html.unescape(question.author_real_name()).strip(),
+                                    str(question.category or '').strip()) if x)
+        if meta and body.endswith('</p>'):
+            body = body[:-4] + '<br />' + html.escape('<{0}>'.format(meta)) + '</p>'
+        return '<p><strong>{0}.</strong> {1}'.format(number or '', body)
+
+    copy_tossups = [_copy_html(t, t.question_number) for t in packet_tossups]
+    copy_bonuses = [_copy_html(b, b.question_number) for b in packet_bonuses]
+    if order == 'interleaved':
+        from itertools import zip_longest
+        copy_sections = [('', [q for pair in zip_longest(copy_tossups, copy_bonuses) for q in pair if q])]
+    else:
+        copy_sections = [(label, qs) for label, qs in (('Tossups', copy_tossups), ('Bonuses', copy_bonuses)) if qs]
+
     return render(request, 'view_packet.html',
                              {'qset': qset,
                               'packet': packet,
                               'order': order,
+                              'copy_sections': copy_sections,
                               'tossups': tossups,
                               'bonuses': bonuses,
                               'interleaved': interleaved,

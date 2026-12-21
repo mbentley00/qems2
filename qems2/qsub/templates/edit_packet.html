@@ -18,6 +18,8 @@
         <a href="/packet_grid/{{ qset.id }}/" class="button tiny secondary" style="margin: 8px 0 0 6px;"><i class="fa fa-table"></i> Packet Grid</a>
     </span>
 </h3>
+{% if not read_only %}<div class="packet-export-row">{% include "_packet_export_links.html" %}</div>
+<style>.packet-export-row { margin: 0 0 14px; } .packet-export-row .button { margin: 0 2px 0 0; } .packet-export-row .packet-export-label { margin-left: 0; }</style>{% endif %}
 {% if message %}
     <div class="{{ message_class }}">{{ message }}</div>
 {% endif %}

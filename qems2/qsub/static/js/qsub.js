@@ -1,3 +1,12 @@
+// Resolved comments stay out of sight until someone asks to see them, page by
+// page: nothing remembers the choice, so the next question opens with them
+// hidden again. A class on <html> rather than on the comment list, because the
+// list is swapped for a fresh copy whenever a comment is posted or resolved.
+$(document).on('click', '.resolved-toggle', function (e) {
+    e.preventDefault();
+    document.documentElement.classList.toggle('qx-show-resolved');
+});
+
 $(function () {
 
     var csrftoken = $.cookie('csrftoken');

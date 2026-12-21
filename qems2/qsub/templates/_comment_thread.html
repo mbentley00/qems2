@@ -44,6 +44,7 @@ paste_convert.js / qsub.js; the new-comment form posts via /post_comment/.
         {% empty %}
         <p class="no-comments" style="color:#888;">No packet-level comments yet.</p>
         {% endfor %}
+        {% include "_resolved_toggle.html" %}
 
     {% if not read_only %}
     <div class="add-comment-form" data-target-type="{{ target_type }}" data-target-id="{{ target.id }}" data-qset-id="{{ qset.id }}" style="margin-top:0.5rem;">

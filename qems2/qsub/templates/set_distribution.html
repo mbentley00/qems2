@@ -154,14 +154,33 @@
 {% if can_edit and unused %}
 <div class="sd-card" id="sd-unused">
     <h4 class="sd-card-title">Unused categories</h4>
-    <form method="post" action="/set_distribution/{{ qset.id }}/unused/"
-          onsubmit="return confirm('Delete the ticked categories? This can\'t be undone.');">
+    <form method="post" action="/set_distribution/{{ qset.id }}/unused/" id="sd-unused-form">
         {% csrf_token %}
         <div class="sd-unused-list">
-            {% for u in unused %}<label class="sd-check"><input type="checkbox" name="entry" value="{{ u.id }}" checked> {{ u.path }}</label>{% endfor %}
+            {% for u in unused %}<label class="sd-check"><input type="checkbox" name="entry" value="{{ u.id }}"{% if not u.notes %} checked{% endif %}> {{ u.path }}{% if u.notes %} <span class="sd-unused-note">({{ u.notes|join:"; " }})</span>{% endif %}</label>{% endfor %}
         </div>
         <button type="submit" class="button alert small">Delete selected</button>
     </form>
+    {{ unused_attached|json_script:"sd-unused-attached" }}
+    <script>
+    document.getElementById('sd-unused-form').addEventListener('submit', function (e) {
+        var ids = Array.prototype.map.call(this.querySelectorAll('input[name="entry"]:checked'),
+                                           function (box) { return Number(box.value); });
+        if (!ids.length) { e.preventDefault(); return; }
+        var totals = {};
+        JSON.parse(document.getElementById('sd-unused-attached').textContent).forEach(function (a) {
+            if (!a.needs.every(function (id) { return ids.indexOf(id) >= 0; })) { return; }
+            Object.keys(a.counts).forEach(function (k) { totals[k] = (totals[k] || 0) + a.counts[k]; });
+        });
+        var parts = [ids.length + (ids.length === 1 ? ' category' : ' categories')];
+        ['tag', 'comment', 'subject editor'].forEach(function (k) {
+            if (totals[k]) { parts.push(totals[k] + ' ' + k + (totals[k] === 1 ? '' : 's')); }
+        });
+        var last = parts.pop();
+        var what = parts.length ? parts.join(', ') + ' and ' + last : last;
+        if (!confirm('Delete ' + what + '? This can\'t be undone.')) { e.preventDefault(); }
+    });
+    </script>
 </div>
 {% endif %}
 
@@ -214,6 +233,7 @@
 .sd-head-actions { display: flex; gap: 8px; }
 .sd-unused-list { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 12px; }
 .sd-unused-list label { margin: 0; }
+.sd-unused-note { color: #6b7080; }
 .sd-head-actions .button { margin: 0; }
 .sd-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .sd-size { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }

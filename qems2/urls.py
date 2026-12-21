@@ -166,6 +166,8 @@ urlpatterns = [
     # Everything belonging to a set, for keeping (site admins only).
     re_path(r'^full_export/(?P<qset_id>[0-9]+)/$', full_export_views.full_export_set),
     re_path(r'^export_question_set/(?P<qset_id>[0-9]+)/(?P<output_format>.+)/$', export_question_set),
+    # One packet as a single file, from its own page.
+    re_path(r'^export_packet/(?P<packet_id>[0-9]+)/(?P<output_format>yapp-json|yapp2-json|docx|pdf)/$', export_one_packet),
     # One question as a one-question YAPP/YAPP2 packet, straight from its edit page.
     re_path(r'^export_question/(?P<question_type>tossup|bonus)/(?P<question_id>[0-9]+)/(?P<output_format>yapp-json|yapp2-json)/$', export_question),
     re_path(r'^delete_writer/$', delete_writer),

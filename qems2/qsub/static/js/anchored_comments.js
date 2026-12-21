@@ -55,7 +55,7 @@ $(function () {
 
     // Wrap the characters in [start, end) in <mark> elements, splitting
     // text nodes as needed so highlights can span formatting tags.
-    function highlightRange(start, end, commentId) {
+    function highlightRange(start, end, commentId, resolved) {
         var nodes = getTextNodes();
         var pos = 0;
         for (var i = 0; i < nodes.length && pos < end; i++) {
@@ -70,7 +70,7 @@ $(function () {
             if (s > 0) { target = target.splitText(s); }
             if (e - s < target.length) { target.splitText(e - s); }
             var mark = document.createElement('mark');
-            mark.className = 'anchored-highlight';
+            mark.className = 'anchored-highlight' + (resolved ? ' anchored-resolved' : '');
             mark.setAttribute('data-comment-id', commentId);
             target.parentNode.insertBefore(mark, target);
             mark.appendChild(target);
@@ -107,7 +107,8 @@ $(function () {
                                      $item.attr('data-anchor-prefix') || '',
                                      $item.attr('data-anchor-suffix') || '');
             if (start >= 0) {
-                highlightRange(start, start + $item.attr('data-anchor-text').length, commentId);
+                highlightRange(start, start + $item.attr('data-anchor-text').length, commentId,
+                               $item.hasClass('comment-resolved'));
             } else {
                 $item.find('.comment-quote').addClass('orphaned')
                     .attr('title', 'The question text this comment referred to has changed');

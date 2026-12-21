@@ -32,8 +32,14 @@ same page twice and drifted from what the code does.
 <div class="panel radius mvs-panel">
     <div class="mvs-head">What came with it</div>
     <dl class="mvs-list">
+        <dt>{% if qtype == 'tossup' %}Tossup{% else %}Bonus{% endif %}</dt>
+        <dd class="mvs-question"><a href="{{ edit_url }}">{% if qtype == 'tossup' %}{{ question.tossup_text|safe|preview|question_html }}{% else %}{{ question|bonus_leadin }}{% endif %}</a></dd>
+
+        <dt>Answer{% if qtype != 'tossup' %}s{% endif %}</dt>
+        <dd class="mvs-question">{% if qtype == 'tossup' %}{{ question|tossup_answer }}{% else %}{{ question|bonus_answers }}{% endif %}</dd>
+
         <dt>Category</dt>
-        <dd>{% if question.category %}{{ question.category }}{% else %}<span class="mvs-open">Uncategorized</span> &mdash; set it on the question when you know where it belongs{% endif %}</dd>
+        <dd>{% if question.category %}{{ question.category.category }}{% if question.category.subcategory %} - {{ question.category.subcategory }}{% endif %}{% else %}<span class="mvs-open">Uncategorized</span> &mdash; set it on the question when you know where it belongs{% endif %}</dd>
 
         <dt>Author</dt>
         <dd>{% if question.author %}{{ question.author }}{% else %}<span class="mvs-open">None</span>{% endif %}</dd>
@@ -55,6 +61,7 @@ same page twice and drifted from what the code does.
 .mvs-list { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 6px 14px; margin: 0; }
 .mvs-list dt { font-weight: 600; color: var(--qx-muted, #6b7280); font-size: 0.86rem; margin: 0; }
 .mvs-list dd { margin: 0; }
+.mvs-question { overflow-wrap: anywhere; }
 .mvs-open { color: #a94442; font-weight: 600; }
 .mvs-none { color: var(--qx-muted, #8a8f9c); }
 .mvs-tag { display: inline-block; border-radius: 9px; padding: 0 7px; margin: 0 4px 2px 0;

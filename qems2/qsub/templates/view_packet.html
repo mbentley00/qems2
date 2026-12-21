@@ -104,13 +104,15 @@ $(document).on('click', '.af-toggle-all', function (e) {
         <a href="?order=separate" class="button tiny {% if order == 'separate' %}primary{% else %}secondary{% endif %}">Tossups then Bonuses</a>
         <a href="?order=interleaved" class="button tiny {% if order == 'interleaved' %}primary{% else %}secondary{% endif %}">Interleaved</a>
         {# Always rendered (hidden at 0) so adding or deleting a comment can update them in place. #}
-        <a href="#" id="toggle-comments" class="button tiny secondary"{% if not comment_count %} style="display:none"{% endif %}><i class="fa fa-comment"></i> Comments (<span class="doc-comment-count">{{ comment_count|default:0 }}</span>)</a><a href="#" id="toggle-resolved" class="button tiny secondary" title="Hide comments that have been marked resolved"{% if not comment_count %} style="display:none"{% endif %}><i class="fa fa-check"></i> Hide Resolved</a>
+        <a href="#" id="toggle-comments" class="button tiny secondary"{% if not comment_count %} style="display:none"{% endif %}><i class="fa fa-comment"></i> Comments (<span class="doc-comment-count">{{ comment_count|default:0 }}</span>)</a><a href="#" id="toggle-resolved" class="button tiny secondary" title="Show comments that have been marked resolved"{% if not comment_count %} style="display:none"{% endif %}><i class="fa fa-eye"></i> Show Resolved</a>
         <a href="#" id="toggle-issues" class="button tiny secondary" title="Show repeat-checker issues for each question"><i class="fa fa-triangle-exclamation"></i> Repeat Issues</a>
         <a href="#" id="toggle-style" class="button tiny secondary" title="Show style-check issues for each question"><i class="fa fa-spell-check"></i> Style Issues</a>
         {% if qset.structured_answers %}<a href="#" class="button tiny secondary af-toggle-all" title="Open or close every answer line's breakdown (or / accept / prompt / reject)"><i class="fa fa-list"></i> Expand answers</a>{% endif %}
         <a href="#" id="toggle-pg-above" class="button tiny secondary" title="Show annotated pronunciation guides above the words they cover instead of inline"><i class="fa fa-arrow-up"></i> PGs Above</a>
         {% if not read_only %}<a href="#" id="toggle-swap-panel" class="button tiny secondary" title="Show a compact list of this packet's questions for quick swapping"><i class="fa fa-right-left"></i> Swap Panel</a>{% endif %}
         <a href="/packet_mp3/{{ packet.id }}/?order={{ order }}" id="mp3-link" class="button tiny secondary" title="Download an MP3 reading of this packet"><i class="fa fa-headphones"></i> MP3</a>
+        <a href="#" id="copy-packet" class="button tiny secondary" title="Copy the whole packet, formatted, to paste into Word or Google Docs"><i class="fa fa-copy"></i> <span>Copy</span></a>
+        {% if not read_only %}{% include "_packet_export_links.html" %}{% endif %}
         {% if not read_only %}
         <a href="#" class="button tiny doc-mode-btn" data-mode="comment"><i class="fa fa-comment"></i> Comment</a><a href="#" class="button tiny secondary doc-mode-btn" data-mode="reorder"><i class="fa fa-arrows-up-down"></i> Reorder</a><a href="#" class="button tiny secondary doc-mode-btn" data-mode="edit"><i class="fa fa-pen"></i> Edit</a>
         {% endif %}
@@ -903,10 +905,11 @@ $(function() {
         }).fail(function() { location.reload(); });
     }
 
-    // Hide/show resolved comments (remembered across packets). A card with
-    // nothing but resolved comments left disappears with them.
+    // Resolved comments are hidden until "Show Resolved" is clicked, on each
+    // packet afresh. A card with nothing but resolved comments disappears with
+    // them.
     function applyResolvedFilter() {
-        var hide = $('#toggle-resolved').hasClass('primary');
+        var hide = !$('#toggle-resolved').hasClass('primary');
         $('.doc-comment-top.doc-comment-resolved').toggle(!hide);
         $('.doc-comment-card').each(function() {
             var $card = $(this);
@@ -917,16 +920,15 @@ $(function() {
 
     $('#toggle-resolved').on('click', function(e) {
         e.preventDefault();
-        var hide = !$(this).hasClass('primary');
-        $(this).toggleClass('primary', hide).toggleClass('secondary', !hide)
-               .find('i').attr('class', hide ? 'fa fa-eye' : 'fa fa-check');
-        $(this).contents().last().replaceWith(hide ? ' Show Resolved' : ' Hide Resolved');
-        try { localStorage.setItem('qx_doc_hide_resolved', hide ? '1' : '0'); } catch (err) {}
+        var show = !$(this).hasClass('primary');
+        $(this).toggleClass('primary', show).toggleClass('secondary', !show)
+               .find('i').attr('class', show ? 'fa fa-eye-slash' : 'fa fa-eye');
+        $(this).contents().last().replaceWith(show ? ' Hide Resolved' : ' Show Resolved');
+        $(this).attr('title', show ? 'Hide comments that have been marked resolved'
+                                   : 'Show comments that have been marked resolved');
         applyResolvedFilter();
     });
-    try {
-        if (localStorage.getItem('qx_doc_hide_resolved') === '1') { $('#toggle-resolved').trigger('click'); }
-    } catch (err) {}
+    applyResolvedFilter();
 
     function commentBox(placeholder, saveClass, saveLabel, value) {
         var $box = $('<div class="doc-comment-box doc-inline-box">' +
@@ -1381,4 +1383,49 @@ $(function() {
 });
 </script>
 
+<div id="packet-copy-source" class="doc-copy-source" aria-hidden="true">
+<p><strong>{{ qset.name }} {{ packet.packet_name }}</strong></p>
+{% for label, questions in copy_sections %}{% if label %}<p><strong>{{ label }}</strong></p>{% endif %}{% for q in questions %}{{ q|safe }}{% endfor %}{% endfor %}
+</div>
+<style>.doc-copy-source { position: absolute; left: -10000px; top: 0; width: 700px; }</style>
+<script>
+// Copy the packet as rich text. Word and Google Docs ignore the page's CSS, so
+// each piece of formatting the page shows (bold power, underlined answers,
+// pronunciation guides) is written onto the element itself first.
+document.getElementById('copy-packet').addEventListener('click', function (e) {
+    e.preventDefault();
+    var button = this, label = button.querySelector('span');
+    var source = document.getElementById('packet-copy-source');
+    var copy = source.cloneNode(true);
+    copy.removeAttribute('id');
+    source.parentNode.appendChild(copy);
+    var base = getComputedStyle(source).color;
+    var from = source.querySelectorAll('*'), to = copy.querySelectorAll('*');
+    for (var i = 0; i < from.length; i++) {
+        var s = getComputedStyle(from[i]), style = [];
+        if (parseInt(s.fontWeight, 10) >= 600) { style.push('font-weight:bold'); }
+        if (s.fontStyle === 'italic') { style.push('font-style:italic'); }
+        var line = s.textDecorationLine || '';
+        if (line.indexOf('underline') >= 0) { style.push('text-decoration:underline'); }
+        else if (line.indexOf('line-through') >= 0) { style.push('text-decoration:line-through'); }
+        if (s.color !== base) { style.push('color:' + s.color); }
+        to[i].removeAttribute('class');
+        if (style.length) { to[i].setAttribute('style', style.join(';')); }
+    }
+    var rich = copy.innerHTML, plain = copy.innerText;
+    copy.parentNode.removeChild(copy);
+    function done(ok) {
+        label.textContent = ok ? 'Copied!' : 'Copy failed';
+        setTimeout(function () { label.textContent = 'Copy'; }, 2000);
+    }
+    if (navigator.clipboard && window.ClipboardItem) {
+        navigator.clipboard.write([new ClipboardItem({
+            'text/html': new Blob([rich], {type: 'text/html'}),
+            'text/plain': new Blob([plain], {type: 'text/plain'})
+        })]).then(function () { done(true); }, function () { done(false); });
+    } else {
+        done(false);
+    }
+});
+</script>
 {% endblock %}

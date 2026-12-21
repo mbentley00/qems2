@@ -1,0 +1,6 @@
+<span class="packet-export-label">Export:</span>
+<a href="/export_packet/{{ packet.id }}/docx/{% if order == 'interleaved' %}?interlace=1{% endif %}" class="button tiny secondary">Word</a>
+<a href="/export_packet/{{ packet.id }}/pdf/{% if order == 'interleaved' %}?interlace=1{% endif %}" class="button tiny secondary">PDF</a>
+<a href="/export_packet/{{ packet.id }}/yapp-json/" class="button tiny secondary">YAPP</a>
+<a href="/export_packet/{{ packet.id }}/yapp2-json/{% if order == 'interleaved' %}?interlace=1{% endif %}" class="button tiny secondary">YAPP2</a>
+<style>.packet-export-label { font-size: 0.8rem; font-weight: 600; color: #6b7080; margin: 0 2px 0 6px; }</style>

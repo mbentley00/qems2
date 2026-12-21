@@ -86,6 +86,15 @@
     background-color: #ffc107;
 }
 
+/* Resolved comments, and the words they were anchored to, until "Show
+   resolved" is clicked (qsub.js). */
+html:not(.qx-show-resolved) .comments .comment-item.comment-resolved { display: none; }
+html:not(.qx-show-resolved) mark.anchored-resolved { background: none; border-bottom: 0; cursor: auto; }
+html.qx-show-resolved .resolved-toggle .rt-show,
+html:not(.qx-show-resolved) .resolved-toggle .rt-hide { display: none; }
+.resolved-toggle { display: inline-block; margin: 2px 0 8px; font-size: 0.78rem; color: #6b7080; }
+.resolved-toggle:hover { color: var(--qx-primary, #6d28d9); }
+
 .comment-quote {
     border-left: 3px solid #e6b800;
     background-color: #fdf7e2;

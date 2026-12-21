@@ -6,9 +6,9 @@ class WriterAdmin(admin.ModelAdmin):
     """The list is the point: "can create early" is togglable straight from it,
     so lifting the new-account wait for someone is two clicks and a Save."""
     list_display = ('username', 'get_real_name', 'email', 'date_joined',
-                    'can_create_early', 'administrator')
-    list_editable = ('can_create_early',)
-    list_filter = ('can_create_early', 'administrator')
+                    'can_create_early', 'email_unconfirmed', 'administrator')
+    list_editable = ('can_create_early', 'email_unconfirmed')
+    list_filter = ('can_create_early', 'email_unconfirmed', 'administrator')
     search_fields = ('user__username', 'user__first_name', 'user__last_name', 'user__email')
 
     @admin.display(description='Username', ordering='user__username')

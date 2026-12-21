@@ -322,7 +322,17 @@ def _page_context(qset, writer, lines, posted=False):
             ctx['tiebreak_per_set'] = '= {0} / {1} across {2} packets'.format(
                 totals['set']['tu']['tiebreak_asked'], totals['set']['bs']['tiebreak_asked'], qset.num_packets)
         ctx['whole_set_tags'] = [{'tag': t, 'p': p} for t, p in tags.get('', [])]
-        ctx['unused'] = [{'id': e.id, 'path': dl.entry_path(e)} for e in dl.unused_categories(qset)]
+        ctx['unused'] = [{'id': e.id, 'path': dl.entry_path(e), 'notes': []} for e in dl.unused_categories(qset)]
+        rows = {u['id']: u for u in ctx['unused']}
+        ctx['unused_attached'] = []
+        for path, needs, kinds in dl.attachments(qset):
+            if not needs <= set(rows):
+                continue            # stays, whatever is deleted here
+            counts = {k: len(v) for k, v in kinds.items()}
+            ctx['unused_attached'].append({'needs': sorted(needs), 'counts': counts})
+            for i in needs:
+                own = path.lower() == rows[i]['path'].lower()
+                rows[i]['notes'].append(dl.count_text(counts) + ('' if own else ' on ' + path))
         unused_tops = {dl.path_parts(u['path'])[0].lower() for u in ctx['unused']}
         # An empty one is listed under Unused categories instead.
         ctx['unbudgeted'] = [(name, n) for name, n in dl.unbudgeted(qset)
@@ -409,11 +419,12 @@ def remove_unused_categories(request, qset_id):
     if not editor:
         return _deny(request, 'Only the set\'s editors can change its distribution.')
     ids = {_int(v, 0) for v in request.POST.getlist('entry')}
-    deleted = dl.delete_unused(qset, ids)
+    deleted, removed = dl.delete_unused(qset, ids)
     cache.clear()
     if deleted:
-        messages.success(request, 'Deleted {0} unused categor{1}.'.format(
-            deleted, 'y' if deleted == 1 else 'ies'))
+        extra = dl.count_text(removed)
+        messages.success(request, 'Deleted {0} unused categor{1}{2}.'.format(
+            deleted, 'y' if deleted == 1 else 'ies', ', with ' + extra if extra else ''))
     else:
         messages.warning(request, 'Nothing was deleted.')
     return HttpResponseRedirect('/set_distribution/{0}/'.format(qset.id))

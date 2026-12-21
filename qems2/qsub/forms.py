@@ -1,18 +1,58 @@
+import re
+import time
+import unicodedata
+
 from .models import *
 from .utils import *
 from django import forms
+from django.core import signing
 from django.forms import ValidationError
 from django.utils.translation import gettext, gettext_lazy as _
 from django.db.models import Q
 
+# A web address, an email address, or a bare domain on a common ending.
+_LINK_IN_NAME = re.compile(
+    r'://|www\.|@|[a-z0-9-]\.[a-z]{2,}/|'
+    r'[a-z0-9-]\.(?:com|net|org|info|biz|xyz|top|online|site|shop|club|ru|tr|cn|io|ly|me|gl|gg|tk)\b', re.I)
+MAX_NAME_LENGTH = 50
+
+
+def validate_person_name(value):
+    """A first or last name with no link and no emoji in it: spam accounts
+    put their advert in the name, where every list of writers shows it."""
+    if _LINK_IN_NAME.search(value):
+        raise ValidationError("A name can't contain a link or an email address.")
+    if any(unicodedata.category(c) in ('So', 'Cs', 'Co') for c in value):
+        raise ValidationError("A name can't contain emoji or symbols.")
+
+
 class RegistrationFormWithName(forms.Form):
-    first_name = forms.CharField(max_length=150)
-    last_name = forms.CharField(max_length=150)
+    # Nobody types a name, an address and a password twice in under this long.
+    MIN_SECONDS = 3
+
+    first_name = forms.CharField(max_length=MAX_NAME_LENGTH, validators=[validate_person_name])
+    last_name = forms.CharField(max_length=MAX_NAME_LENGTH, validators=[validate_person_name])
+    # When the page was opened, signed so it can't be made up.
+    opened = forms.CharField(required=False, widget=forms.HiddenInput,
+                             initial=lambda: signing.dumps(time.time(), salt='signup'))
+
+    def clean(self):
+        cleaned = super().clean()
+        try:
+            waited = time.time() - signing.loads(self.cleaned_data.get('opened') or '', salt='signup')
+        except signing.BadSignature:
+            waited = 0
+        if waited < self.MIN_SECONDS:
+            self.add_error(None, 'That was too quick. Please try again.')
+        return cleaned
 
     def signup(self, request, user):
         user.first_name = self.cleaned_data['first_name']
         user.last_name = self.cleaned_data['last_name']
         user.save()
+        # Can't sign in until the emailed link is clicked (account_adapter).
+        user.writer.email_unconfirmed = True
+        user.writer.save(update_fields=['email_unconfirmed'])
 
 class WriterQuestionSetSettingsForm(forms.ModelForm):
     
@@ -44,8 +84,8 @@ class WriterChangeForm(forms.Form):
 
         # Shown, never taken from the page.
         self.fields['username'] = forms.CharField(required=False, disabled=True)
-        self.fields['first_name'] = forms.CharField(max_length=150)
-        self.fields['last_name'] = forms.CharField(max_length=150)
+        self.fields['first_name'] = forms.CharField(max_length=MAX_NAME_LENGTH, validators=[validate_person_name])
+        self.fields['last_name'] = forms.CharField(max_length=MAX_NAME_LENGTH, validators=[validate_person_name])
         self.fields['email'] = forms.EmailField(max_length=200)
         self.fields['send_mail_on_comments'] = forms.BooleanField(required=False)
         self.fields['search_in_new_tab'] = forms.BooleanField(required=False)

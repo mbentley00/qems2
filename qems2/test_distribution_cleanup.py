@@ -7,8 +7,8 @@ from django.test import TestCase
 from django.utils import timezone
 
 from qems2.qsub import distribution_lines as dl
-from qems2.qsub.models import (Bonus, CategoryTag, Distribution, DistributionEntry, QuestionSet,
-                               QuestionType, Tossup, Writer)
+from qems2.qsub.models import (Bonus, CategoryComment, CategoryTag, Distribution, DistributionEntry,
+                               EditorTag, QuestionSet, QuestionType, Tossup, Writer)
 from qems2.qsub.utils import ACF_STYLE_BONUS, ACF_STYLE_TOSSUP, VHSL_BONUS
 
 
@@ -51,9 +51,43 @@ class UnusedCategoryTests(TestCase):
         return [dl.entry_path(e) for e in dl.unused_categories(self.qset)]
 
     def test_only_empty_categories_no_line_asks_for(self):
-        # Geography has a line; Science holds a question; Literature has a tag.
+        # Geography has a line; Science holds a question.
         self.assertEqual(self.unused(), ['Fine Arts - Opera', 'Geography and Current Events',
-                                         'Geography/Current Events'])
+                                         'Geography/Current Events', 'Literature'])
+
+    def test_tags_and_the_rest_go_with_their_category(self):
+        tags = CategoryTag.objects.filter(question_set=self.qset)
+        CategoryTag.objects.create(question_set=self.qset, category_path='', name='Whole set')
+        CategoryTag.objects.create(question_set=self.qset, category_path='Geography', name='Rivers')
+        CategoryComment.objects.create(question_set=self.qset, category_path='Literature - Drama',
+                                       author=self.writer, comment='Hm')
+        EditorTag.objects.create(question_set=self.qset, editor=self.writer, category='Literature')
+        page = self.client.get('/set_distribution/{0}/'.format(self.qset.id)).content.decode()
+        self.assertNotIn('Unbudgeted: Literature', page)
+        lit = self.entry('Literature')
+        self.assertInHTML('<label class="sd-check"><input type="checkbox" name="entry" value="{0}"> Literature '
+                          '<span class="sd-unused-note">(1 tag, 1 comment, 1 subject editor)</span></label>'
+                          .format(lit.id), page)
+        self.assertInHTML('<label class="sd-check"><input type="checkbox" name="entry" value="{0}" checked> '
+                          'Fine Arts - Opera</label>'.format(self.entry('Fine Arts').id), page)
+        resp = self.client.post('/set_distribution/{0}/unused/'.format(self.qset.id), {'entry': [lit.id]},
+                                follow=True)
+        self.assertContains(resp, 'Deleted 1 unused category, with 1 tag, 1 comment, 1 subject editor.')
+        self.assertEqual(set(tags.values_list('name', flat=True)), {'Whole set', 'Rivers'})
+        self.assertFalse(CategoryComment.objects.filter(question_set=self.qset).exists())
+        self.assertFalse(EditorTag.objects.filter(question_set=self.qset).exists())
+        self.assertTrue(self.qset.editor.filter(id=self.writer.id).exists())
+
+    def test_a_parent_only_tag_goes_with_the_last_category_under_it(self):
+        entries = [DistributionEntry.objects.create(distribution=self.qset.distribution, category='RMPSS',
+                                                    subcategory=s, min_tossups=0, min_bonuses=0)
+                   for s in ('Religion', 'Myth')]
+        CategoryTag.objects.create(question_set=self.qset, category_path='RMPSS', name='Asia')
+        left = CategoryTag.objects.filter(question_set=self.qset, name='Asia')
+        self.assertEqual(dl.delete_unused(self.qset, {entries[0].id}), (1, {}))
+        self.assertTrue(left.exists())
+        self.assertEqual(dl.delete_unused(self.qset, {entries[1].id}), (1, {'tag': 1}))
+        self.assertFalse(left.exists())
 
     def test_the_page_lists_them_and_deletes_the_ticked_ones(self):
         page = self.client.get('/set_distribution/{0}/'.format(self.qset.id)).content.decode()
@@ -63,7 +97,7 @@ class UnusedCategoryTests(TestCase):
                self.biology.id]
         resp = self.client.post('/set_distribution/{0}/unused/'.format(self.qset.id), {'entry': ids})
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(self.unused(), ['Fine Arts - Opera'])
+        self.assertEqual(self.unused(), ['Fine Arts - Opera', 'Literature'])
         # A category in use is never deleted, whatever is posted.
         self.assertTrue(DistributionEntry.objects.filter(id=self.biology.id).exists())
         self.assertEqual(Tossup.objects.filter(category=self.biology).count(), 1)
@@ -88,7 +122,7 @@ class UnusedCategoryTests(TestCase):
         first.per_packet_distribution = True
         first.save(update_fields=['per_packet_distribution'])
         trash = DistributionEntry.objects.get(distribution=shared, category='Trash')
-        self.assertEqual(dl.delete_unused(first, {trash.id}), 1)
+        self.assertEqual(dl.delete_unused(first, {trash.id}), (1, {}))
         first.refresh_from_db()
         self.assertNotEqual(first.distribution_id, shared.id)
         self.assertFalse(first.distribution.distributionentry_set.filter(category='Trash').exists())

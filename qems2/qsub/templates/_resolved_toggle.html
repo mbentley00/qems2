@@ -1,0 +1,1 @@
+{% comment %}Resolved comments are hidden until this is clicked (qsub.js); it reads "Show 2 resolved" or "Hide resolved".{% endcomment %}{% with n=thread_data.resolved|length %}{% if n %}<a href="#" class="resolved-toggle"><span class="rt-show">Show {{ n }} resolved</span><span class="rt-hide">Hide resolved</span></a>{% endif %}{% endwith %}

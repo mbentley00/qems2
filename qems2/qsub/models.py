@@ -130,6 +130,11 @@ class Writer (models.Model):
     # vouching-for-someone lever: nothing else about the account changes.
     can_create_early = models.BooleanField(default=False)
 
+    # Set by signing up, cleared by clicking the emailed link. Until then the
+    # account can't sign in and isn't offered in any list of writers. Untick it
+    # in the Django admin for someone whose email never arrives.
+    email_unconfirmed = models.BooleanField(default=False)
+
     send_mail_on_comments = models.BooleanField(default=False)
 
     # The Discord playtest bot posts its own comments (see DISCORD_BOT_NAME),
