@@ -226,6 +226,21 @@ def describe_sets(sets, writer, limit=3):
     return ', '.join(parts) if parts else 'none'
 
 
+#: The notes a set starts with, one per line. Each set edits its own copy.
+DEFAULT_NOTE_TEMPLATES = '\n'.join([
+    'Description acceptable.',
+    'Two answers required.',
+    'Specific term required.',
+    'Original-language term required.',
+    'English translation acceptable.',
+    'Full name required.',
+    'Creator and title required.',
+    'Pencil and paper ready.',
+    'Note to moderator: Read the answerline carefully.',
+    'Note to moderator: Read this question slowly.',
+])
+
+
 class QuestionSet (models.Model):
     name = models.CharField(max_length=200)
     date = models.DateField()
@@ -407,6 +422,14 @@ class QuestionSet (models.Model):
     # look like. Off can't be combined with guides_require_quotes, which would
     # read the set's own guides as plain text (QuestionSetForm.clean).
     pg_quotes = models.BooleanField(default=True)
+
+    # Ready-made notes to the players or moderator, one per line, offered by the
+    # editor's Note button so a set words them the same way every time.
+    note_templates = models.TextField(blank=True, default=DEFAULT_NOTE_TEMPLATES)
+
+    def note_template_list(self):
+        return [line.strip() for line in (self.note_templates or '').splitlines()
+                if line.strip()]
 
     # When true, this is a tossup-only tournament: bonuses are not expected and
     # bonus requirements/UI are suppressed.

@@ -301,7 +301,7 @@ $(function () {
             '  <a href="#" class="rich-editor-btn rich-editor-pg" data-cmd="pgauto" title="Mark the target of every pronunciation guide in this field, guessing the word(s) each one covers from its respelling">PG auto</a>' +
             // A note to the moderator/players (\N...\N): read aloud, but never
             // counted toward the question length. A toggle, like PG.
-            '  <a href="#" class="rich-editor-btn rich-editor-note" data-cmd="note" title="Mark a note to the moderator or players, such as &quot;Note to players: description acceptable.&quot; It is read aloud but never counts toward the question length. Click with the caret inside a note to remove the mark.">Note</a>' +
+            '  <a href="#" class="rich-editor-btn rich-editor-note" data-cmd="note" title="Add a note to the players or moderator, or mark the selected text as one. Notes don\'t count toward length.">Note</a>' +
             // Switch to editing the raw QEMS markup (e.g. ~foo~ for italics) in
             // the underlying textarea, to hand-fix anything the rich view got
             // wrong; the label flips to "Rich" to switch back.
@@ -389,6 +389,7 @@ $(function () {
             // The panel inserts into the rich editor, which is about to be
             // hidden; leaving it open would float it over the raw textarea.
             showSymbolPanel(false);
+            showNotePanel(false);
             if (on) {
                 $ta.val(htmlToQems($editor[0].innerHTML, multiline));
                 plainMode = true;
@@ -805,6 +806,141 @@ $(function () {
             }
         }
 
+        /* ---------- The note menu ---------- */
+
+        // The set's ready-made notes (base.html prints them), so the same
+        // instruction is worded the same way across the set. Wording of your
+        // own still works: type it, select it, and click Note.
+        var $notePanel = null;
+
+        function buildNotePanel() {
+            var el = document.getElementById('qems-note-templates');
+            var notes = el ? JSON.parse(el.textContent) : [];
+            if (!notes.length && !window.QEMS_NOTES_EDITABLE) { return; }
+            $notePanel = $('<div class="rich-editor-symbols rich-editor-notes">' +
+                '<div class="sym-head"><span class="sym-heading">Notes</span>' +
+                '<a href="#" class="sym-close" title="Close (Esc)">&times;</a></div></div>');
+            if (window.QEMS_NOTES_EDITABLE) {
+                $('<a class="note-edit" target="_blank" rel="noopener">Edit list</a>')
+                    .attr('href', '/edit_question_set/' + window.QEMS_QSET_ID + '/#note-templates')
+                    .insertBefore($notePanel.find('.sym-close'));
+            }
+            notes.forEach(function (note) {
+                $('<a href="#" class="note-choice"></a>').html(qemsLineToHtml(note))
+                    .on('click', function (e) {
+                        e.preventDefault();
+                        showNotePanel(false);
+                        insertNote(note);
+                    }).appendTo($notePanel);
+            });
+            // Keep the caret: it says which question or part the note is for.
+            $notePanel.on('mousedown', function (e) { e.preventDefault(); });
+            $notePanel.on('click', '.sym-close', function (e) {
+                e.preventDefault();
+                showNotePanel(false);
+            });
+        }
+
+        function showNotePanel(on) {
+            if (on && !$notePanel) { buildNotePanel(); }
+            if (!$notePanel) { return; }
+            var events = '.qnote' + editorSeq;
+            $(document).off(events);
+            if (on) {
+                symbolHost().append($notePanel);
+                $notePanel.css('top', ($toolbar.position().top + $toolbar.outerHeight()) + 'px');
+                $(document).on('mousedown' + events, function (e) {
+                    if (!$notePanel[0].contains(e.target) &&
+                        !$toolbar.find('.rich-editor-note')[0].contains(e.target)) {
+                        showNotePanel(false);
+                    }
+                });
+                $(document).on('keydown' + events, function (e) {
+                    if (e.key === 'Escape') { showNotePanel(false); }
+                });
+            }
+            $notePanel.toggle(!!on);
+        }
+
+        // Which line of the box the caret is on (0 when it has never been in it).
+        function caretLine() {
+            var sel = window.getSelection();
+            var range = sel && sel.rangeCount && $editor[0].contains(sel.anchorNode)
+                ? sel.getRangeAt(0) : savedRange;
+            if (!range || !$editor[0].contains(range.startContainer)) { return 0; }
+            var mark = document.createTextNode(SEL_START);
+            range = range.cloneRange();
+            range.collapse(true);
+            range.insertNode(mark);
+            var before = htmlToQems($editor[0].innerHTML, multiline).split(SEL_START)[0];
+            var parent = mark.parentNode;
+            parent.removeChild(mark);
+            parent.normalize();
+            return before.split('\n').length - 1;
+        }
+
+        // A note is read before the text it is about, so it goes to the front of
+        // the question, or of the bonus part the caret is in, after any number,
+        // [10] and notes already there. An answer line's note goes at its end.
+        function insertNote(note) {
+            var marked = '\\N' + note + '\\N';
+            var whole = textarea.id === 'id_questions' || textarea.id === 'unified-bonus-text';
+            var at = whole ? caretLine() : 0;
+            syncDown();
+            var lines = String($ta.val() || '').split('\n');
+            at = Math.min(at, lines.length - 1);
+            if (whole) {
+                // Up from an answer line to its question, then to the line
+                // that question or part starts on.
+                while (at > 0 && ANSWER_LINE.test(lines[at].trim())) { at--; }
+                while (at > 0 && lines[at].trim() && !BONUS_PART_LINE.test(lines[at].trim()) &&
+                       lines[at - 1].trim() && !ANSWER_LINE.test(lines[at - 1].trim())) { at--; }
+            }
+            var line = lines[at];
+            if (line.indexOf(marked) === -1) {
+                if (/_answer$/.test(textarea.id)) {
+                    lines[at] = (line.replace(/\s+$/, '') + ' ' + marked).trim();
+                } else {
+                    var lead = line.match(
+                        /^\s*(?:\[V?\d+[emh]?\]\s*|\d+\.\s+)?(?:\\N[\s\S]*?\\N\s*)*/i)[0];
+                    lines[at] = (lead && !/\s$/.test(lead) ? lead + ' ' : lead) +
+                        marked + ' ' + line.slice(lead.length);
+                }
+                $ta.val(lines.join('\n'));
+                resyncUp();
+            }
+            // Leave the caret just after the note, ready to go on typing.
+            $editor.focus();
+            var span = $editor.find('.q-note').filter(function () {
+                return $(this).text() === $('<div>').html(qemsLineToHtml(note)).text();
+            });
+            var blocks = $editor[0].childNodes;
+            var inLine = span.filter(function () { return blocks[at] && blocks[at].contains(this); });
+            span = (inLine.length ? inLine : span)[0];
+            if (span) {
+                var range = document.createRange();
+                // The text after it may be inside a power run's own span.
+                var next = textNodes().filter(function (node) {
+                    return !span.contains(node) &&
+                        (span.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+                })[0];
+                if (next && /^\s/.test(next.data)) {
+                    range.setStart(next, 1);
+                } else {
+                    range.setStartAfter(span);
+                }
+                range.collapse(true);
+                var sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+            }
+            saveSelection();
+            updatePlaceholder();
+            // The box's own copies of the text and the character count follow this.
+            $editor.trigger('input');
+            updateToolbarState();
+        }
+
         /* ---------- Bonus skeleton (Type Questions) ---------- */
 
         var BONUS_LEADIN_LINE = 'For 10 points each:';
@@ -905,7 +1041,7 @@ $(function () {
                     active = inNote;
                     $(this).attr('title', inNote
                         ? 'Note to the moderator or players. Click to unmark it and count it toward length again.'
-                        : 'Mark a note to the moderator or players. Notes don\'t count toward length.');
+                        : 'Add a note to the players or moderator, or mark the selected text as one. Notes don\'t count toward length.');
                 } else {
                     try { active = document.queryCommandState(cmd); } catch (e) { active = false; }
                     if (cmd === 'bold' && active && currentSpan('q-power') && !inRealBold()) {
@@ -1022,6 +1158,12 @@ $(function () {
             }
             if (cmd === 'bonusskel') {
                 insertBonusSkeleton();
+                return;
+            }
+            // With nothing selected to mark and no note to unmark, Note offers
+            // the set's own.
+            if (cmd === 'note' && !selectionHtml() && !currentNote()) {
+                showNotePanel(!$notePanel || !$notePanel.is(':visible'));
                 return;
             }
             $editor.focus();

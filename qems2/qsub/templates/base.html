@@ -10,7 +10,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
 
     <link rel="stylesheet" href="{% static 'css/app.min.css' %}">
-    <link rel="stylesheet" href="{% static 'css/base.css' %}?v=116">
+    <link rel="stylesheet" href="{% static 'css/base.css' %}?v=117">
     <link rel="stylesheet" href="{% static 'fontawesome/css/all.min.css' %}">
 
     {# Apply saved sidebar-collapsed + theme preferences before first paint (shared across tabs via localStorage). #}
@@ -54,7 +54,9 @@
     pronunciation guide.
     {% endcomment %}
     {% if qset %}<script>window.QEMS_QSET_ID = {{ qset.id }};
-    window.QEMS_GUIDES_REQUIRE_QUOTES = {{ qset.guides_require_quotes|yesno:"true,false" }};</script>{% endif %}
+    window.QEMS_GUIDES_REQUIRE_QUOTES = {{ qset.guides_require_quotes|yesno:"true,false" }};
+    window.QEMS_NOTES_EDITABLE = {{ nav_is_editor|yesno:"true,false,false" }};</script>
+    {{ qset.note_template_list|json_script:"qems-note-templates" }}{% endif %}
 </head>
 
 <body class="{% block body_class %}{% endblock %}{% if request.user.is_authenticated %} app-authed{% endif %}">
@@ -281,7 +283,7 @@
 {% endif %}
 
     <script src="{% static 'js/paste_convert.js' %}?v=52"></script>
-    <script src="{% static 'js/rich_editor.js' %}?v=36"></script>
+    <script src="{% static 'js/rich_editor.js' %}?v=37"></script>
     <script src="{% static 'js/comment_strike.js' %}?v=3"></script>
     <script src="{% static 'js/qbreader_lookup.js' %}?v=2"></script>
     <script src="{% static 'foundation/js/foundation.min.js' %}"></script>

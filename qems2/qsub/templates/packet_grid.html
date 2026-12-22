@@ -368,6 +368,12 @@ html[data-theme="dark"] .cell-warn { color: #f08c8c; }
 .grid-add { display: block; color: #bbb; font-weight: bold; text-align: center; padding: 2px 0; }
 .cell-plan { color: #6d28d9; font-size: 0.92em; text-align: center; padding: 1px 4px 3px; }
 .cell-removed-cat { color: #999; font-size: 0.92em; font-style: italic; text-align: center; padding: 1px 4px 3px; }
+/* An open question number, tinted so the gaps stand out. Not the spare row or
+   the by-category view: an empty cell there isn't a missing question. */
+.packet-grid tr:not(.spare-row):not(.cat-row) > .grid-cell-empty { background-color: #fbe9e6; }
+.packet-grid tr:not(.spare-row):not(.cat-row) > .grid-cell-empty:not(:hover) .grid-add { color: #a8655b; }
+html[data-theme="dark"] .packet-grid tr:not(.spare-row):not(.cat-row) > .grid-cell-empty { background-color: #3a2729; }
+html[data-theme="dark"] .packet-grid tr:not(.spare-row):not(.cat-row) > .grid-cell-empty:not(:hover) .grid-add { color: #d9a39b; }
 .grid-cell-empty:hover { background-color: #eef7ee !important; }
 .grid-cell-empty:hover .grid-add { color: #43AC6A; }
 .grid-cell.ui-draggable-dragging-source { opacity: 0.4; }

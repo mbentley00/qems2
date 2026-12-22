@@ -541,6 +541,20 @@ html[data-theme="dark"] .rich-editor-toolbar a.rich-editor-btn.rich-editor-skel 
     background: #eef4fa;
 }
 
+/* The Note button's menu: the set's ready-made notes, in the same panel. */
+.rich-editor-notes a.note-choice {
+    display: block;
+    padding: 0.25em 0.45em;
+    border-radius: 3px;
+    color: #222;
+    font-size: 0.9rem;
+    line-height: 1.4;
+}
+.rich-editor-notes a.note-choice:hover { background: #eef4fa; }
+.rich-editor-notes a.note-edit { font-size: 0.75rem; }
+html[data-theme="dark"] body.app-authed .rich-editor-notes a.note-choice { color: var(--qx-ink); }
+html[data-theme="dark"] .rich-editor-notes a.note-choice:hover { background: var(--qx-hover); }
+
 /* Keep a long question answer in the top breadcrumb from overflowing the bar. */
 .top-bar .breadcrumbs { overflow: hidden; max-width: 100%; }
 .top-bar .breadcrumbs > li {

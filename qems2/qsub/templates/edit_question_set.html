@@ -192,6 +192,9 @@
         .set-favicon-label { font-weight: 600; color: #2b2f3a; flex: 0 0 100%; }
         .set-favicon-label small { display: block; font-weight: 400; color: #8a8f9c; margin-top: 3px; }
         .set-favicon-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+        .set-notes { margin-top: 16px; max-width: 560px; }
+        .set-notes label { font-weight: 600; }
+        .set-notes textarea { min-height: 17em; margin-bottom: 0; }
         .set-columns { display: flex; flex-wrap: wrap; gap: 8px 16px; }
         .set-columns-label { font-weight: 600; color: #2b2f3a; flex: 0 0 100%; }
         .set-columns-label small { display: block; font-weight: 400; color: #8a8f9c; margin-top: 3px; }
@@ -542,6 +545,10 @@
                     <span>Flag other hard-to-say words with no guide</span></label>
                 {% if role == "editor" %}<a class="set-info-link" href="/style_check/{{ qset.id }}/#rules">Style check rules &rarr;</a>{% endif %}
             </div>
+            <div class="set-notes" id="note-templates">
+                <label for="{{ form.note_templates.id_for_label }}">Notes to players and moderators, one per line</label>
+                {{ form.note_templates }}
+            </div>
             </div>
             <div class="set-sub-panel" data-panel="workflow" hidden>
             <div class="set-info-checks set-info-checks-top">
@@ -630,6 +637,8 @@
         </form>
         </div>
         <script>
+        // Read before the page's tabs start up and change the hash.
+        var linked = window.location.hash === '#note-templates';
         $(function () {
             // Sub-tabs of Settings. One form behind them all, so every setting
             // is posted whichever one is showing. The last one opened is
@@ -647,7 +656,14 @@
             $('.set-subtab').on('click', function () { show($(this).data('panel')); });
             var last = 'general';
             try { last = sessionStorage.getItem(key) || 'general'; } catch (e) {}
+            // The Note menu's edit link lands on the box itself.
+            if (linked) { last = 'writing'; }
             show(last);
+            if (linked) {
+                setTimeout(function () {
+                    document.getElementById('note-templates').scrollIntoView({block: 'center'});
+                }, 0);
+            }
 
             // Unsaved changes: compare each panel with how it loaded
             var $form = $('.set-info-form'), $save = $form.find('.set-save');

@@ -203,6 +203,19 @@ class QuestionSetForm(forms.ModelForm):
             return getattr(self.instance, 'head_edit_status', False)
         return self.cleaned_data.get('head_edit_status', False)
 
+    def clean_note_templates(self):
+        """One note per line, blanks and repeats out. The \\N markers go on when
+        a note is inserted, so any typed here are dropped. A page that didn't
+        show the box (creating a set) leaves the notes as they were."""
+        if 'note_templates' not in self.data:
+            return self.instance.note_templates
+        notes = []
+        for line in (self.cleaned_data.get('note_templates') or '').splitlines():
+            line = ' '.join(line.replace('\\N', '').split())
+            if line and line not in notes:
+                notes.append(line)
+        return '\n'.join(notes)
+
     def clean_favicon_color(self):
         """Only a colour the page offers. The value ends up in markup, and a
         list of nine is easier to be sure of than any amount of escaping."""
