@@ -14,11 +14,11 @@
 {% if qset %}<script>window.QEMS_QSET_ID = {{ qset.id }};</script>{% endif %}
 {% if not read_only %}<script>window.QEMS_CAN_STRIKE = true;</script>{% endif %}
 
-{# Under the top bar (z-index 50), so its search results drop down over this. #}
-<div id="packet-changed-banner" class="alert-box warning" style="display:none; position:sticky; top:0; z-index:40;">
-    This packet has changed since you opened it (someone edited a question or its order).
-    <a href="#" id="packet-changed-reload" class="button tiny" style="margin:0 0 0 0.5rem;">Reload</a>
-    <a href="#" id="packet-changed-dismiss" class="right" style="margin:0;">Dismiss</a>
+{# Sticks just below the top bar (60px, z-index 50), whose search results drop down over this. #}
+<div id="packet-changed-banner" style="display:none;">
+    <span>This packet has changed.</span>
+    <a href="#" id="packet-changed-reload">Reload</a>
+    <a href="#" id="packet-changed-dismiss" aria-label="Dismiss" title="Dismiss">&times;</a>
 </div>
 {{ packet_question_revisions|json_script:"doc-question-revisions" }}
 <script>
@@ -65,7 +65,7 @@
                 if (window.QemsDocEdit) { window.QemsDocEdit.checkRevisions(j.questions); }
                 if (!j.revision || j.revision === current || dismissed) { return; }
                 if (!isForeign(j.questions)) { current = j.revision; return; }
-                banner.style.display = 'block';
+                banner.style.display = 'flex';
             })
             .catch(function () { /* ignore transient errors */ });
     }
@@ -95,38 +95,51 @@ $(document).on('click', '.af-toggle-all', function (e) {
     e.preventDefault();
     var open = !$(this).data('open');
     $('details.af').prop('open', open);
-    $(this).data('open', open).html('<i class="fa fa-list"></i> ' + (open ? 'Collapse answers' : 'Expand answers'));
+    $(this).data('open', open).text(open ? 'Collapse answers' : 'Expand answers');
 });
 </script>
 {% endif %}
 <div class="doc-toolbar">
     <div class="doc-toolbar-group">
-        <a href="?order=separate" class="button tiny {% if order == 'separate' %}primary{% else %}secondary{% endif %}">Tossups then Bonuses</a>
-        <a href="?order=interleaved" class="button tiny {% if order == 'interleaved' %}primary{% else %}secondary{% endif %}">Interleaved</a>
-        {# Always rendered (hidden at 0) so adding or deleting a comment can update them in place. #}
-        <a href="#" id="toggle-comments" class="button tiny secondary"{% if not comment_count %} style="display:none"{% endif %}><i class="fa fa-comment"></i> Comments (<span class="doc-comment-count">{{ comment_count|default:0 }}</span>)</a><a href="#" id="toggle-resolved" class="button tiny secondary" title="Show comments that have been marked resolved"{% if not comment_count %} style="display:none"{% endif %}><i class="fa fa-eye"></i> Show Resolved</a>
-        <a href="#" id="toggle-issues" class="button tiny secondary" title="Show repeat-checker issues for each question"><i class="fa fa-triangle-exclamation"></i> Repeat Issues</a>
-        <a href="#" id="toggle-style" class="button tiny secondary" title="Show style-check issues for each question"><i class="fa fa-spell-check"></i> Style Issues</a>
-        {% if qset.structured_answers %}<a href="#" class="button tiny secondary af-toggle-all" title="Open or close every answer line's breakdown (or / accept / prompt / reject)"><i class="fa fa-list"></i> Expand answers</a>{% endif %}
-        <a href="#" id="toggle-pg-above" class="button tiny secondary" title="Show annotated pronunciation guides above the words they cover instead of inline"><i class="fa fa-arrow-up"></i> PGs Above</a>
-        {% if not read_only %}<a href="#" id="toggle-swap-panel" class="button tiny secondary" title="Show a compact list of this packet's questions for quick swapping"><i class="fa fa-right-left"></i> Swap Panel</a>{% endif %}
-        <a href="/packet_mp3/{{ packet.id }}/?order={{ order }}" id="mp3-link" class="button tiny secondary" title="Download an MP3 reading of this packet"><i class="fa fa-headphones"></i> MP3</a>
-        <a href="#" id="copy-packet" class="button tiny secondary" title="Copy the whole packet, formatted, to paste into Word or Google Docs"><i class="fa fa-copy"></i> <span>Copy</span></a>
-        {% if not read_only %}{% include "_packet_export_links.html" %}{% endif %}
         {% if not read_only %}
-        <a href="#" class="button tiny doc-mode-btn" data-mode="comment"><i class="fa fa-comment"></i> Comment</a><a href="#" class="button tiny secondary doc-mode-btn" data-mode="reorder"><i class="fa fa-arrows-up-down"></i> Reorder</a><a href="#" class="button tiny secondary doc-mode-btn" data-mode="edit"><i class="fa fa-pen"></i> Edit</a>
+        <div class="doc-modes">
+            <a href="#" class="doc-mode-btn" data-mode="comment" title="Select text and right-click to comment"><i class="fa fa-comment"></i> Comment</a>
+            <a href="#" class="doc-mode-btn" data-mode="reorder" title="Drag a question onto another to swap them"><i class="fa fa-arrows-up-down"></i> Reorder</a>
+            <a href="#" class="doc-mode-btn" data-mode="edit" title="Click a question to edit it"><i class="fa fa-pen"></i> Edit</a>
+        </div>
         {% endif %}
+        {# Items carry "primary" while they are on, which draws the check mark. #}
+        <details class="doc-menu">
+            <summary class="button tiny secondary">View</summary>
+            <div class="doc-menu-list">
+                <a href="?order=separate" class="{% if order == 'separate' %}primary{% endif %}">Tossups then bonuses</a>
+                <a href="?order=interleaved" class="{% if order == 'interleaved' %}primary{% endif %}">Interleaved</a>
+                <hr>
+                {# Always rendered (hidden at 0) so adding or deleting a comment can update them in place. #}
+                <a href="#" id="toggle-comments"{% if not comment_count %} style="display:none"{% endif %}>Comments (<span class="doc-comment-count">{{ comment_count|default:0 }}</span>)</a>
+                <a href="#" id="toggle-resolved"{% if not comment_count %} style="display:none"{% endif %}>Resolved comments</a>
+                <a href="#" id="toggle-issues">Repeat issues</a>
+                <a href="#" id="toggle-style">Style issues</a>
+                <a href="#" id="toggle-pg-above">PGs above</a>
+                {% if qset.structured_answers %}<a href="#" class="af-toggle-all">Expand answers</a>{% endif %}
+                {% if not read_only %}<a href="#" id="toggle-swap-panel">Swap panel</a>{% endif %}
+            </div>
+        </details>
+        <details class="doc-menu">
+            <summary class="button tiny secondary">Export</summary>
+            <div class="doc-menu-list">
+                <a href="#" id="copy-packet"><span>Copy</span></a>
+                {% if not read_only %}{% include "_packet_export_links.html" with menu=True %}{% endif %}
+                <a href="/packet_mp3/{{ packet.id }}/?order={{ order }}" id="mp3-link">MP3</a>
+            </div>
+        </details>
     </div>
     <div class="doc-toolbar-group">
-        {% if prev_packet %}<a href="/view_packet/{{ prev_packet.id }}/?order={{ order }}" class="button tiny secondary" title="{{ prev_packet.packet_name }}">&laquo; Prev</a>{% endif %}
+        {% if prev_packet %}<a href="/view_packet/{{ prev_packet.id }}/?order={{ order }}" class="button tiny secondary" title="{{ prev_packet.packet_name }}" aria-label="Previous packet">&laquo;</a>{% endif %}
         <span class="doc-packet-count">{{ packet_index }} of {{ packet_count }}</span>
-        {% if next_packet %}<a href="/view_packet/{{ next_packet.id }}/?order={{ order }}" class="button tiny secondary" title="{{ next_packet.packet_name }}">Next &raquo;</a>{% endif %}
-        <a href="/packet_grid/{{ qset.id }}/" class="button tiny secondary">Packet Grid</a>
+        {% if next_packet %}<a href="/view_packet/{{ next_packet.id }}/?order={{ order }}" class="button tiny secondary" title="{{ next_packet.packet_name }}" aria-label="Next packet">&raquo;</a>{% endif %}
     </div>
 </div>
-{% if not read_only %}
-<div id="doc-mode-hint" class="doc-mode-hint"></div>
-{% endif %}
 
 {% if extras %}
 <div class="callout-extras">
@@ -319,12 +332,37 @@ document.addEventListener('DOMContentLoaded', function () {
 }
 .doc-question:hover { background-color: #f5f9ff; border-color: #cfe0f5; }
 .doc-qtext { cursor: text; }
-.doc-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
-.doc-toolbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.doc-toolbar .button { margin: 0; }
-.doc-packet-count { font-size: 0.85em; color: #555; margin: 0 4px; }
-.doc-mode-hint { font-size: 0.85em; color: #666; margin-bottom: 10px; }
-.doc-mode-btn { margin-bottom: 0; }
+#packet-changed-banner { position: sticky; top: 68px; z-index: 40; align-items: center; gap: 14px;
+    padding: 6px 12px; margin-bottom: 10px; border: 1px solid #ecd9a0; border-radius: 8px;
+    background: #fff8e1; color: #5c4813; font-size: 0.85rem; }
+#packet-changed-banner a { color: inherit; font-weight: 600; }
+#packet-changed-reload { text-decoration: underline; }
+#packet-changed-dismiss { margin-left: auto; font-size: 1.2rem; line-height: 1; }
+html[data-theme="dark"] #packet-changed-banner { background: #3a2e12; border-color: #6b5b23; color: #f0dca0; }
+.doc-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; }
+.doc-toolbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.doc-toolbar .button { margin: 0; padding: 8px 12px; font-size: 0.8rem; line-height: 1.2; }
+.doc-packet-count { font-size: 0.8rem; color: #555; }
+.doc-modes { display: inline-flex; padding: 3px; border-radius: 8px; background: #eef0f4; }
+.doc-modes .doc-mode-btn { padding: 5px 11px; border-radius: 6px; font-size: 0.8rem; font-weight: 600; line-height: 1.2; color: #5b6070; }
+.doc-modes .doc-mode-btn.active { background: var(--qx-card); color: var(--qx-primary); box-shadow: 0 1px 2px rgba(0,0,0,0.15); }
+html[data-theme="dark"] .doc-modes { background: var(--qx-elevate); }
+html[data-theme="dark"] .doc-modes .doc-mode-btn { color: var(--qx-muted); }
+html[data-theme="dark"] .doc-modes .doc-mode-btn.active { background: var(--qx-border); color: var(--qx-ink); }
+.doc-menu { position: relative; }
+.doc-menu > summary { list-style: none; }
+.doc-menu > summary::-webkit-details-marker { display: none; }
+.doc-menu > summary::after { content: ""; display: inline-block; margin-left: 7px; vertical-align: 2px;
+    border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+.doc-menu-list { position: absolute; left: 0; top: calc(100% + 4px); z-index: 45; min-width: 190px; padding: 4px;
+    background: var(--qx-card); border: 1px solid var(--qx-border); border-radius: 9px; box-shadow: 0 6px 20px rgba(0,0,0,0.14); }
+.doc-menu-list a { display: block; position: relative; padding: 6px 12px 6px 28px; border-radius: 6px;
+    font-size: 0.85rem; line-height: 1.35; white-space: nowrap; }
+body.app-authed .app-content .doc-menu-list a { color: var(--qx-ink); }
+.doc-menu-list a:hover, .doc-menu-list a:focus { background: #f3f4f8; }
+html[data-theme="dark"] .doc-menu-list a:hover, html[data-theme="dark"] .doc-menu-list a:focus { background: var(--qx-hover); }
+.doc-menu-list a.primary::before { content: "\2713"; position: absolute; left: 10px; color: var(--qx-primary); font-weight: 700; }
+.doc-menu-list hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--qx-border); }
 /* ---- inline editing ---- */
 /* In edit mode a question reads as something you can open: the text takes the
    text cursor and the block lifts on hover. */
@@ -611,6 +649,20 @@ $(function() {
     // Clicking a question no longer navigates — the primary action is selecting
     // text to comment on it. Editing is via the explicit "Edit" link (new tab).
 
+    // ---- Toolbar menus: one open at a time; toggles leave theirs open ----
+    $('.doc-menu').on('toggle', function() {
+        if (this.open) { $('.doc-menu').not(this).prop('open', false); }
+    });
+    $(document).on('click', function(e) {
+        if (!$(e.target).closest('.doc-menu').length) { $('.doc-menu').prop('open', false); }
+    });
+    $(document).on('keydown', function(e) {
+        if (e.key === 'Escape') { $('.doc-menu[open]').prop('open', false).children('summary').trigger('focus'); }
+    });
+    $('.doc-menu-list').on('click', 'a:not([href^="#"])', function() {
+        $(this).closest('.doc-menu').prop('open', false);
+    });
+
     // ---- Copy for Discord ----
     var discordData = JSON.parse(document.getElementById('discord-payload').textContent);
     $('.doc-copy-discord').on('click', function(e) {
@@ -648,6 +700,12 @@ $(function() {
             lastBottom = top + $(card.el).outerHeight() + 10;
         });
         $gutter.css('min-height', lastBottom + 'px');
+    }
+
+    // Hiding the sidebar, resizing the window, ruby guides or an edit all move
+    // the questions, so the cards follow whenever the page's size changes.
+    if (window.ResizeObserver) {
+        new ResizeObserver(function() { layoutComments(); }).observe($('.doc-page')[0]);
     }
 
     $('#toggle-comments').on('click', function(e) {
@@ -690,10 +748,10 @@ $(function() {
         $.getJSON('/packet_issues/' + packetId + '/', function(data) {
             renderIssues(data.issues || {});
             issuesLoaded = true;
-            $btn.html('<i class="fa fa-triangle-exclamation"></i> Repeat Issues');
+            $btn.text('Repeat issues');
             show();
             if (!$('.doc-issue-badge').length) {
-                $btn.html('<i class="fa fa-check"></i> No repeat issues');
+                $btn.text('No repeat issues');
             }
         });
     });
@@ -742,10 +800,10 @@ $(function() {
         $.getJSON('/packet_style_issues/' + packetId + '/', function(data) {
             renderStyle(data.issues || {});
             styleLoaded = true;
-            $btn.html('<i class="fa fa-spell-check"></i> Style Issues');
+            $btn.text('Style issues');
             show();
             if (!$('.doc-style-issues').length) {
-                $btn.html('<i class="fa fa-check"></i> No style issues');
+                $btn.text('No style issues');
             }
         });
     });
@@ -905,7 +963,7 @@ $(function() {
         }).fail(function() { location.reload(); });
     }
 
-    // Resolved comments are hidden until "Show Resolved" is clicked, on each
+    // Resolved comments are hidden until "Resolved comments" is turned on, on each
     // packet afresh. A card with nothing but resolved comments disappears with
     // them.
     function applyResolvedFilter() {
@@ -921,11 +979,7 @@ $(function() {
     $('#toggle-resolved').on('click', function(e) {
         e.preventDefault();
         var show = !$(this).hasClass('primary');
-        $(this).toggleClass('primary', show).toggleClass('secondary', !show)
-               .find('i').attr('class', show ? 'fa fa-eye-slash' : 'fa fa-eye');
-        $(this).contents().last().replaceWith(show ? ' Hide Resolved' : ' Show Resolved');
-        $(this).attr('title', show ? 'Hide comments that have been marked resolved'
-                                   : 'Show comments that have been marked resolved');
+        $(this).toggleClass('primary', show);
         applyResolvedFilter();
     });
     applyResolvedFilter();
@@ -1350,21 +1404,15 @@ $(function() {
         }
     });
 
-    // ---- Mode toggle: Comment (select text) vs Reorder (drag) ----
-    var HINTS = {
-        comment: 'Comment mode: select text and right-click to comment (or use the per-question Comment tag). Right-click toggles mode.',
-        reorder: 'Reorder mode: drag a question onto another to swap them. Right-click toggles mode.',
-        edit: 'Click a question to edit it. <strong>Commit</strong> saves it.'
-    };
+    // ---- Mode toggle: Comment (select text), Reorder (drag) or Edit ----
     var MODE_KEY = 'qemsDocMode';
     function setMode(mode) {
         docMode = mode;
         try { localStorage.setItem(MODE_KEY, mode); } catch (e) { /* ignore */ }
         $('.doc-mode-btn').each(function() {
             var active = $(this).data('mode') === mode;
-            $(this).toggleClass('secondary', !active);
+            $(this).toggleClass('active', active);
         });
-        $('#doc-mode-hint').html(HINTS[mode]);
         $('.doc-list').sortable(mode === 'reorder' ? 'enable' : 'disable');
         $('.doc-page').toggleClass('doc-reorder-mode', mode === 'reorder');
         if (window.QemsDocEdit) { window.QemsDocEdit.setEnabled(mode === 'edit'); }
