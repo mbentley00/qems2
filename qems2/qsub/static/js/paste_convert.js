@@ -1315,12 +1315,21 @@ $(function () {
         }
     }
 
+    // A question's answer line as the writer has it now. With structured
+    // answers on, the form has no plain answer field -- the line is built from
+    // the structured fields -- and reading the missing field copied no answer.
+    function answerValue(fieldId, prefix) {
+        var $f = $('#' + fieldId);
+        if ($f.length) { return $f.val() || ''; }
+        return window.QemsStructuredAnswer ? window.QemsStructuredAnswer.line(prefix) : '';
+    }
+
     var $copyFullTossup = $('#copy-full-tossup');
     if ($copyFullTossup.length) {
         $copyFullTossup.on('click', function (e) {
             e.preventDefault();
             var text = ($('#id_tossup_text').val() || '').trim();
-            var answer = ($('#id_tossup_answer').val() || '').trim();
+            var answer = answerValue('id_tossup_answer', 'answer').trim();
             var plain = text + '\nANSWER: ' + answer;
             var html = '<p>' + qemsQuestionTextToHtml(text) + '</p>'
                      + '<p>ANSWER: ' + qemsToCopyHtml(answer) + '</p>';
@@ -1338,7 +1347,7 @@ $(function () {
             var htmlParts = ['<p>' + qemsToCopyHtml(leadin) + '</p>'];
             for (var i = 1; i <= 3; i++) {
                 var partText = ($('#id_part' + i + '_text').val() || '').trim();
-                var partAnswer = ($('#id_part' + i + '_answer').val() || '').trim();
+                var partAnswer = answerValue('id_part' + i + '_answer', 'part' + i).trim();
                 var diff = ($('#id_part' + i + '_difficulty').val() || '');
                 if (!partText && !partAnswer) { continue; }
                 plainLines.push('[10' + diff + '] ' + partText);
@@ -1359,7 +1368,7 @@ $(function () {
 
     function domTossupArgs() {
         var info = getAuthorAndCategory();
-        return [($('#id_tossup_text').val() || ''), ($('#id_tossup_answer').val() || ''), info.author, info.category, domQuestionId()];
+        return [($('#id_tossup_text').val() || ''), answerValue('id_tossup_answer', 'answer'), info.author, info.category, domQuestionId()];
     }
 
     function domBonusArgs() {
@@ -1372,7 +1381,7 @@ $(function () {
         for (var i = 1; i <= 3; i++) {
             parts.push({
                 text: ($('#id_part' + i + '_text').val() || ''),
-                answer: ($('#id_part' + i + '_answer').val() || ''),
+                answer: answerValue('id_part' + i + '_answer', 'part' + i),
                 diff: ($('#id_part' + i + '_difficulty').val() || '')
             });
         }

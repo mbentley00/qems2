@@ -55,10 +55,8 @@
         return block.querySelectorAll('.sa-group[data-group="' + group + '"] .sa-rows > .sa-row');
     }
 
-    function preview(block) {
-        var target = block.querySelector('.sa-preview-text');
-        if (!target) { return; }
-
+    // The answer line the fields make, as QEMS markup.
+    function lineOf(block) {
         var clauses = [];
         Array.prototype.forEach.call(rows(block, 'or'), function (row) {
             var text = entry(row, false);
@@ -90,6 +88,23 @@
         var note = noteInput ? (noteInput.value || '').trim() : '';
         if (/^\(.*\)$/.test(note)) { note = note.slice(1, -1).trim(); }
         if (note) { line += ' (' + note + ')'; }
+        return line;
+    }
+
+    // What the copy buttons read: with structured answers on there is no
+    // plain answer field, so this is the answer. `prefix` is "answer" for a
+    // tossup, "part1".."part3" for a bonus.
+    window.QemsStructuredAnswer = {
+        line: function (prefix) {
+            var block = document.querySelector('.structured-answer[data-prefix="' + prefix + '"]');
+            return block ? lineOf(block) : '';
+        }
+    };
+
+    function preview(block) {
+        var target = block.querySelector('.sa-preview-text');
+        if (!target) { return; }
+        var line = lineOf(block);
 
         // Shown the way the answer prints -- bold-underlined required answer
         // and all -- rather than as the markup that produces it. The server
