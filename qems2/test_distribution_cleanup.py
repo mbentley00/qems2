@@ -9,13 +9,13 @@ from django.utils import timezone
 from qems2.qsub import distribution_lines as dl
 from qems2.qsub.models import (Bonus, CategoryComment, CategoryTag, Distribution, DistributionEntry,
                                EditorTag, QuestionSet, QuestionType, Tossup, Writer)
-from qems2.qsub.utils import ACF_STYLE_BONUS, ACF_STYLE_TOSSUP, VHSL_BONUS
+from qems2.qsub.utils import ACF_STYLE_BONUS, ACF_STYLE_TOSSUP
 
 
 class UnusedCategoryTests(TestCase):
 
     def setUp(self):
-        for name in (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS, VHSL_BONUS):
+        for name in (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS):
             QuestionType.objects.get_or_create(question_type=name)
         self.user = User.objects.create_user('cleanup_owner', 'c@t.com', 'pw')
         self.writer = Writer.objects.get(user=self.user)

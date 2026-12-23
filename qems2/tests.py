@@ -10,7 +10,7 @@ from django.contrib.auth.models import AnonymousUser, User
 from datetime import datetime, timedelta
 from django.utils import timezone
 
-from qems2.qsub.packet_parser import is_answer, is_bpart, is_vhsl_bpart, is_category
+from qems2.qsub.packet_parser import is_answer, is_bpart, is_category
 from qems2.qsub.packet_parser import parse_packet_data, get_bonus_part_value, remove_category
 from qems2.qsub.packet_parser import remove_answer_label
 from qems2.qsub.utils import get_character_count, get_formatted_question_html, are_special_characters_balanced
@@ -48,7 +48,6 @@ class PacketParserTests(TestCase):
     opce = None
     acf_tossup = None
     acf_bonus = None
-    vhsl_bonus = None
     
     acf_reg_dist = None
     acf_tb_dist = None
@@ -72,7 +71,6 @@ class PacketParserTests(TestCase):
     def setUp(self):
         acfTossup = QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
         acfBonus = QuestionType.objects.get_or_create(question_type=ACF_STYLE_BONUS)
-        vhslBonus = QuestionType.objects.get_or_create(question_type=VHSL_BONUS)
 
     def create_user(self):
         self.user, created = User.objects.get_or_create(username="testuser")
@@ -84,7 +82,7 @@ class PacketParserTests(TestCase):
         self.writer = Writer.objects.get(user=self.user.id)
 
     def create_generic_distribution(self, per_period_totals=20):
-        self.dist = Distribution.objects.create(name="Test Distribution", acf_tossup_per_period_count=per_period_totals, acf_bonus_per_period_count=per_period_totals, vhsl_bonus_per_period_count=per_period_totals)
+        self.dist = Distribution.objects.create(name="Test Distribution", acf_tossup_per_period_count=per_period_totals, acf_bonus_per_period_count=per_period_totals)
         self.dist.save()
         
     def create_generic_qset(self, num_packets=10):
@@ -105,16 +103,14 @@ class PacketParserTests(TestCase):
         self.pwe = PeriodWideEntry.objects.create(period_type=ACF_REGULAR_PERIOD, question_set=self.qset, distribution=self.dist)
         self.pwe.acf_tossup_cur=pwe_cur_value
         self.pwe.acf_bonus_cur=pwe_cur_value 
-        self.pwe.vhsl_bonus_cur=pwe_cur_value
         self.pwe.acf_tossup_total=pwe_total_value
         self.pwe.acf_bonus_total=pwe_total_value
-        self.pwe.vhsl_bonus_total=pwe_total_value
         self.pwe.save()
                     
         self.packet = Packet.objects.create(packet_name="Test Packet", question_set=self.qset, created_by=self.writer)
         self.packet.save()
         
-        self.period = Period.objects.create(name="Test Period", packet=self.packet, period_wide_entry=self.pwe, acf_tossup_cur=period_cur_value, acf_bonus_cur=period_cur_value, vhsl_bonus_cur=period_cur_value)
+        self.period = Period.objects.create(name="Test Period", packet=self.packet, period_wide_entry=self.pwe, acf_tossup_cur=period_cur_value, acf_bonus_cur=period_cur_value)
         self.period.save()
         
         self.ce, created = CategoryEntry.objects.get_or_create(category_name="Test Category", category_type=CATEGORY)
@@ -125,7 +121,6 @@ class PacketParserTests(TestCase):
             category_entry=self.ce, 
             acf_tossup_fraction=cefd_fraction,
             acf_bonus_fraction=cefd_fraction,
-            vhsl_bonus_fraction=cefd_fraction,
             min_total_questions_in_period=cefd_min,
             max_total_questions_in_period=cefd_max)
         self.cefd.save()
@@ -135,18 +130,15 @@ class PacketParserTests(TestCase):
             category_entry_for_distribution=self.cefd,
             acf_tossup_cur_across_periods=pwce_cur_value,
             acf_bonus_cur_across_periods=pwce_cur_value,
-            vhsl_bonus_cur_across_periods=pwce_cur_value,
             acf_tossup_total_across_periods=pwce_total_value,
-            acf_bonus_total_across_periods=pwce_total_value,
-            vhsl_bonus_total_across_periods=pwce_total_value)
+            acf_bonus_total_across_periods=pwce_total_value)
         self.pwce.save()
         
         self.opce = OnePeriodCategoryEntry.objects.create(
             period=self.period,
             period_wide_category_entry=self.pwce,
             acf_tossup_cur_in_period=opce_cur_value,
-            acf_bonus_cur_in_period=opce_cur_value,
-            vhsl_bonus_cur_in_period=opce_cur_value)
+            acf_bonus_cur_in_period=opce_cur_value)
         self.opce.save()
 
     # Returns 3 tuple of tuples.  The first layer of tuples is just the list of 
@@ -270,18 +262,15 @@ class PacketParserTests(TestCase):
             category_entry_for_distribution=cefd,
             acf_tossup_cur_across_periods=pwce_cur_value,
             acf_bonus_cur_across_periods=pwce_cur_value,
-            vhsl_bonus_cur_across_periods=pwce_cur_value,
             acf_tossup_total_across_periods=pwce_total_value,
-            acf_bonus_total_across_periods=pwce_total_value,
-            vhsl_bonus_total_across_periods=pwce_total_value)
+            acf_bonus_total_across_periods=pwce_total_value)
         pwce.save()
         
         opce = OnePeriodCategoryEntry.objects.create(
             period=period,
             period_wide_category_entry=pwce,
             acf_tossup_cur_in_period=opce_cur_value,
-            acf_bonus_cur_in_period=opce_cur_value,
-            vhsl_bonus_cur_in_period=opce_cur_value)
+            acf_bonus_cur_in_period=opce_cur_value)
         opce.save()
         
         ce_tuple = (ce, cefd, pwce, opce)
@@ -312,7 +301,6 @@ class PacketParserTests(TestCase):
             category_entry=ce, 
             acf_tossup_fraction=cefd_fraction,
             acf_bonus_fraction=cefd_fraction,
-            vhsl_bonus_fraction=cefd_fraction,
             min_total_questions_in_period=cefd_min,
             max_total_questions_in_period=cefd_max)
         cefd.save()
@@ -349,13 +337,6 @@ class PacketParserTests(TestCase):
 #        notBonusParts = ['(10)', '10', '[10', '10]', '(10]', '[10)', '[or foo]', '(not a number)', '[10.5]', '[<i>10</i>]']
 #        for notBonus in notBonusParts:
 #            self.assertFalse(is_bpart(notBonus), msg=notBonus)
-#    def test_is_vhsl_bpart(self):
-#        bonusParts = ['[V10]', '[V15]']
-#        for bonusPart in bonusParts:
-#            self.assertTrue(is_vhsl_bpart(bonusPart), msg=bonusPart)
-#        notBonusParts = ['(V10)', '[10]', '(10)', 'V10', '[10', '10]', '(10]', '[V10)', '[or foo]', '(not a number)']
-#        for notBonus in notBonusParts:
-#            self.assertFalse(is_vhsl_bpart(notBonus), msg=notBonus)
 #    def test_is_category(self):
 #        categories = ["{History - European}, 'ANSWER: _foo_ {Literature - American}"]
 #        for category in categories:
@@ -451,34 +432,23 @@ class PacketParserTests(TestCase):
 #        self.assertEqual(len(bonuses), 1)
 #        self.assertEqual(str(bonuses[0].category), "History - American");
 #
-#        validVHSLBonus = '[V10] This is a valid VHSL bonus.\nANSWER: _VHSL Answer_'
-#        tossups, bonuses, tossup_errors, bonus_errors = parse_packet_data(validVHSLBonus.splitlines())
-#        self.assertEqual(len(bonuses), 1)
-#        self.assertEqual(str(bonuses[0].question_type), 'VHSL bonus')
-#        self.assertEqual(bonuses[0].leadin, '')
-#        self.assertEqual(bonuses[0].part1_text, 'This is a valid VHSL bonus.')
-#        self.assertEqual(bonuses[0].part1_answer, '_VHSL Answer_')
-#
-#        multipleQuestions = 'This is tossup 1.\nANSWER: _Tossup 1 Answer_\n[V10] This is a VHSL bonus.\nANSWER: _VHSL Answer_\nThis is another tossup.\nANSWER: _Tossup 2 Answer_'
+#        multipleQuestions = 'This is tossup 1.\nANSWER: _Tossup 1 Answer_\nThis is another tossup.\nANSWER: _Tossup 2 Answer_'
 #        multipleQuestions += '\n' + validBonus
 #        tossups, bonuses, tossup_errors, bonus_errors = parse_packet_data(multipleQuestions.splitlines())
-#        self.assertEqual(len(bonuses), 2)
+#        self.assertEqual(len(bonuses), 1)
 #        self.assertEqual(len(tossups), 2)
 #        self.assertEqual(tossups[0].tossup_text, 'This is tossup 1.')
 #        self.assertEqual(tossups[0].tossup_answer, '_Tossup 1 Answer_')
 #        self.assertEqual(tossups[1].tossup_text, 'This is another tossup.')
 #        self.assertEqual(tossups[1].tossup_answer, '_Tossup 2 Answer_')
-#        self.assertEqual(bonuses[0].part1_text, 'This is a VHSL bonus.')
-#        self.assertEqual(bonuses[0].part1_answer, '_VHSL Answer_')
-#        self.assertEqual(str(bonuses[0].question_type), 'VHSL bonus')
-#        self.assertEqual(str(bonuses[1].question_type), 'ACF-style bonus')
-#        self.assertEqual(bonuses[1].leadin, 'This is a valid bonus.  For 10 points each:')
-#        self.assertEqual(bonuses[1].part1_text, 'Prompt 1.')
-#        self.assertEqual(bonuses[1].part1_answer, '_Answer 1_')
-#        self.assertEqual(bonuses[1].part2_text, 'Prompt 2.')
-#        self.assertEqual(bonuses[1].part2_answer, '_Answer 2_')
-#        self.assertEqual(bonuses[1].part3_text, 'Prompt 3.')
-#        self.assertEqual(bonuses[1].part3_answer, '_Answer 3_')
+#        self.assertEqual(str(bonuses[0].question_type), 'ACF-style bonus')
+#        self.assertEqual(bonuses[0].leadin, 'This is a valid bonus.  For 10 points each:')
+#        self.assertEqual(bonuses[0].part1_text, 'Prompt 1.')
+#        self.assertEqual(bonuses[0].part1_answer, '_Answer 1_')
+#        self.assertEqual(bonuses[0].part2_text, 'Prompt 2.')
+#        self.assertEqual(bonuses[0].part2_answer, '_Answer 2_')
+#        self.assertEqual(bonuses[0].part3_text, 'Prompt 3.')
+#        self.assertEqual(bonuses[0].part3_answer, '_Answer 3_')
 #
 #        multipleQuestionsBlankLines = 'This is tossup 1.\nANSWER: _Tossup 1 Answer_\n\n\nThis is tossup 2.\nANSWER: _Tossup 2 Answer_'
 #        tossups, bonuses, tossup_errors, bonus_errors = parse_packet_data(multipleQuestionsBlankLines.splitlines())
@@ -592,8 +562,6 @@ class PacketParserTests(TestCase):
 #
 #        acfBonus, created = QuestionType.objects.get_or_create(question_type="ACF-style bonus")
 #
-#        vhslBonus, created = QuestionType.objects.get_or_create(question_type="VHSL bonus")
-#
 #        americanHistory = DistributionEntry(category="History", subcategory="American", distribution=self.dist)
 #        americanHistory.save()
 #
@@ -622,16 +590,6 @@ class PacketParserTests(TestCase):
 #        self.assertEqual(acf_bonus_no_category.to_html(), expectedOutput)
 #        expectedOutputWithCategory = expectedOutputWithoutLastLine + "ANSWER: <u><b>answer 3</b></u></p><p><strong>Category:</strong> History - American</p>"
 #        self.assertEqual(acf_bonus_no_category.to_html(include_category=True), expectedOutputWithCategory)
-#
-#        vhsl_bonus_no_category = Bonus(part1_text=part1_text, part1_answer=part1_answer, question_type=vhslBonus)
-#        expectedVhslOutput = "<p>Part 1 with <i>italics</i> and <strong class="pronunciation-guide">(parens)</strong> and _underlines_.<br />"
-#        expectedVhslOutput += "ANSWER: <u><b><i>Answer 1</i></b></u> [or foo <strong>(bar)</strong>]</p>"
-#        self.assertEqual(vhsl_bonus_no_category.to_html(), expectedVhslOutput)
-#        vhsl_bonus_no_category.category = americanHistory
-#        self.assertEqual(vhsl_bonus_no_category.to_html(), expectedVhslOutput)
-#        expectedVhslOutput = "<p>Part 1 with <i>italics</i> and <strong class="pronunciation-guide">(parens)</strong> and _underlines_.<br />"
-#        expectedVhslOutput += "ANSWER: <u><b><i>Answer 1</i></b></u> [or foo <strong>(bar)</strong>]</p><p><strong>Category:</strong> History - American</p>"
-#        self.assertEqual(vhsl_bonus_no_category.to_html(include_category=True), expectedVhslOutput)
 
     def test_character_count_drops_the_space_a_parenthetical_adds(self):
         # A guide or power mark forces a space the writer wouldn't otherwise
@@ -703,9 +661,6 @@ class PacketParserTests(TestCase):
         self.assertEqual(self.cefd.get_acf_bonus_integer(), 2)
         self.assertEqual(self.cefd.get_acf_bonus_remainder(), 0.20)
         self.assertEqual(self.cefd.get_acf_bonus_upper_bound(), 3)        
-        self.assertEqual(self.cefd.get_vhsl_bonus_integer(), 2)
-        self.assertEqual(self.cefd.get_vhsl_bonus_remainder(), 0.20)
-        self.assertEqual(self.cefd.get_vhsl_bonus_upper_bound(), 3)
         
         self.create_generic_period(cefd_fraction=1)
                 
@@ -715,9 +670,6 @@ class PacketParserTests(TestCase):
         self.assertEqual(self.cefd.get_acf_bonus_integer(), 1)
         self.assertEqual(self.cefd.get_acf_bonus_remainder(), 0)
         self.assertEqual(self.cefd.get_acf_bonus_upper_bound(), 1)                
-        self.assertEqual(self.cefd.get_vhsl_bonus_integer(), 1)
-        self.assertEqual(self.cefd.get_vhsl_bonus_remainder(), 0)
-        self.assertEqual(self.cefd.get_vhsl_bonus_upper_bound(), 1)        
     
     def test_sub_sub_category_to_string(self):
         self.create_generic_distribution()
@@ -738,33 +690,29 @@ class PacketParserTests(TestCase):
     def test_period_wide_entry_reset_current_values(self):        
         self.create_generic_qset()
         
-        pwe = PeriodWideEntry.objects.create(period_type=ACF_REGULAR_PERIOD, question_set=self.qset, distribution=self.dist, acf_tossup_cur=5, acf_bonus_cur=5, vhsl_bonus_cur=5, acf_tossup_total=10, acf_bonus_total=10, vhsl_bonus_total=10)
+        pwe = PeriodWideEntry.objects.create(period_type=ACF_REGULAR_PERIOD, question_set=self.qset, distribution=self.dist, acf_tossup_cur=5, acf_bonus_cur=5, acf_tossup_total=10, acf_bonus_total=10)
         pwe.save()
         pwe.reset_current_values()
         self.assertEqual(pwe.acf_tossup_cur, 0)
         self.assertEqual(pwe.acf_bonus_cur, 0)
-        self.assertEqual(pwe.vhsl_bonus_cur, 0)
         
     def test_period_reset_current_values(self):
         self.create_generic_period()
         self.period.reset_current_values()
         self.assertEqual(self.period.acf_tossup_cur, 0)
         self.assertEqual(self.period.acf_bonus_cur, 0)
-        self.assertEqual(self.period.vhsl_bonus_cur, 0)        
 
     def test_period_wide_category_entry_reset_current_values(self):
         self.create_generic_period()
         self.pwce.reset_current_values()        
         self.assertEqual(self.pwce.acf_tossup_cur_across_periods, 0)
         self.assertEqual(self.pwce.acf_bonus_cur_across_periods, 0)
-        self.assertEqual(self.pwce.vhsl_bonus_cur_across_periods, 0)
 
     def test_period_wide_category_entry_reset_total_values(self):
         self.create_generic_period()
         self.pwce.reset_total_values()
         self.assertEqual(self.pwce.acf_tossup_total_across_periods, 0)
         self.assertEqual(self.pwce.acf_bonus_total_across_periods, 0)
-        self.assertEqual(self.pwce.vhsl_bonus_total_across_periods, 0)
 
     def test_period_wide_category_entry_get_category_type(self):
         self.create_generic_period()
@@ -777,26 +725,23 @@ class PacketParserTests(TestCase):
     
     def test_one_period_category_entry_get_total_questions_all_types(self):
         self.create_generic_period(opce_cur_value=10)
-        self.assertEqual(self.opce.get_total_questions_all_types(), 30)
+        self.assertEqual(self.opce.get_total_questions_all_types(), 20)
         
     def test_one_period_category_entry_is_over_min_limits(self):
         self.create_generic_period(cefd_fraction=5, opce_cur_value=10)
         self.assertEqual(self.opce.is_over_min_acf_tossup_limit(), True)
         self.assertEqual(self.opce.is_over_min_acf_bonus_limit(), True)
-        self.assertEqual(self.opce.is_over_min_vhsl_bonus_limit(), True)
         
         self.create_generic_period(cefd_fraction=4.2, opce_cur_value=4)
         self.assertEqual(self.opce.is_over_min_acf_tossup_limit(), False)
         self.assertEqual(self.opce.is_over_min_acf_bonus_limit(), False)
-        self.assertEqual(self.opce.is_over_min_vhsl_bonus_limit(), False)
         
         self.create_generic_period(cefd_fraction=5, opce_cur_value=5)
         self.assertEqual(self.opce.is_over_min_acf_tossup_limit(), False)
         self.assertEqual(self.opce.is_over_min_acf_bonus_limit(), False)
-        self.assertEqual(self.opce.is_over_min_vhsl_bonus_limit(), False)        
         
     def test_one_period_category_entry_is_under_max_total_questions_limit(self):
-        # It creates (3*10=30) total questions by default, and we've said the max total is 5
+        # It creates (2*10=20) total questions by default, and we've said the max total is 5
         self.create_generic_period(opce_cur_value=10, cefd_max=5)
         self.assertEqual(self.opce.is_under_max_total_questions_limit(), False)
                 
@@ -805,7 +750,7 @@ class PacketParserTests(TestCase):
         self.assertEqual(self.opce.is_under_max_total_questions_limit(), True)
         
     def test_one_period_category_entry_is_over_min_total_questions_limit(self):
-        # It creates (3*10=30) total questions by default, and we've said the min total is 5
+        # It creates (2*10=20) total questions by default, and we've said the min total is 5
         self.create_generic_period(opce_cur_value=10, cefd_min=5)        
         self.assertEqual(self.opce.is_over_min_total_questions_limit(), True)
                 
@@ -818,7 +763,6 @@ class PacketParserTests(TestCase):
         self.opce.reset_current_values()
         self.assertEqual(self.opce.acf_tossup_cur_in_period, 0)
         self.assertEqual(self.opce.acf_bonus_cur_in_period, 0)
-        self.assertEqual(self.opce.vhsl_bonus_cur_in_period, 0)
     
     #############################################################
     # Packetizer Tests
@@ -826,10 +770,10 @@ class PacketParserTests(TestCase):
 
     def test_get_parents_from_category_entry(self):
         # Just category entry
-        dist = Distribution.objects.create(name="new_distribution", acf_tossup_per_period_count=20, acf_bonus_per_period_count=20, vhsl_bonus_per_period_count=20)
+        dist = Distribution.objects.create(name="new_distribution", acf_tossup_per_period_count=20, acf_bonus_per_period_count=20)
         dist.save()
 
-        dist2 = Distribution.objects.create(name="new_distribution2", acf_tossup_per_period_count=20, acf_bonus_per_period_count=20, vhsl_bonus_per_period_count=20)
+        dist2 = Distribution.objects.create(name="new_distribution2", acf_tossup_per_period_count=20, acf_bonus_per_period_count=20)
         dist2.save()
         
         ce, created = CategoryEntry.objects.get_or_create(category_name="AHistory", category_type=CATEGORY)
@@ -1663,7 +1607,6 @@ class YappAnswerCategoryImportTests(TestCase):
         self._Upload = SimpleUploadedFile
         QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
         QuestionType.objects.get_or_create(question_type=ACF_STYLE_BONUS)
-        QuestionType.objects.get_or_create(question_type=VHSL_BONUS)
         self.user, _ = User.objects.get_or_create(username="yapp_importer")
         self.writer = Writer.objects.get(user=self.user.id)
 
@@ -2795,7 +2738,6 @@ class AccountAgeAndDistributionPermissionTests(TestCase):
         from datetime import timedelta
         QuestionType.objects.get_or_create(question_type=ACF_STYLE_TOSSUP)
         QuestionType.objects.get_or_create(question_type=ACF_STYLE_BONUS)
-        QuestionType.objects.get_or_create(question_type=VHSL_BONUS)
         # Old-enough member who owns a set.
         self.old_user = User.objects.create_user('old_u', password='pw', email='o@test.com')
         self.old_user.date_joined = timezone.now() - timedelta(days=5)
@@ -8078,6 +8020,25 @@ class InlineDocumentEditTests(TestCase):
         self.bn.refresh_from_db()
         self.assertEqual(self.bn.leadin, 'New leadin.')
 
+    def test_commit_saves_bonus_part_difficulties(self):
+        """The whole-bonus box shows [10e], so changing the letter has to stick."""
+        def post(**extra):
+            data = {'question_type': 'bonus', 'question_id': self.bn.id,
+                    'baseline': self._revision(self.bn)}
+            data.update(extra)
+            return json.loads(self.client.post('/inline_save_question/', data).content)
+
+        data = post(part1_difficulty='e', part2_difficulty='x')
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['fields']['part1_difficulty'], 'e')
+        self.bn.refresh_from_db()
+        self.assertEqual(self.bn.part1_difficulty, 'e')
+        self.assertEqual(self.bn.part2_difficulty, '')  # not a difficulty
+        # Left out of the post, it is left alone.
+        post(leadin='New leadin.')
+        self.bn.refresh_from_db()
+        self.assertEqual(self.bn.part1_difficulty, 'e')
+
     def test_committing_nothing_changes_nothing(self):
         before = self._revision(self.tu)
         resp = self._save(tossup_text='Old stem here.', tossup_answer='_France_')
@@ -8089,6 +8050,7 @@ class InlineDocumentEditTests(TestCase):
     def test_an_invalid_question_is_refused(self):
         resp = self._save(tossup_text='', tossup_answer='_France_')
         self.assertEqual(resp.status_code, 400)
+        self.assertEqual(json.loads(resp.content)['error'], 'The question text is empty.')
         self.tu.refresh_from_db()
         self.assertEqual(self.tu.tossup_text, 'Old stem here.')
 
@@ -13675,11 +13637,6 @@ class TypedQuestionOutlineTests(TestCase):
         self.assertFalse(rows[0]['complete'])
         self.assertEqual(rows[0]['kind'], 'tossup')
 
-    def test_a_vhsl_part_is_a_bonus_too(self):
-        rows = self.outline(['A VHSL leadin.', '[V10] A part.', 'ANSWER: One'])
-        self.assertEqual(rows[0]['kind'], 'bonus')
-        self.assertEqual(rows[0]['text'], ['A VHSL leadin.', 'A part.'])
-
     def test_blank_lines_are_ignored(self):
         rows = self.outline(['A tossup.', '', 'ANSWER: One', '   ', 'Another.', 'ANSWER: Two'])
         self.assertEqual(len(rows), 2)
@@ -18963,7 +18920,7 @@ class DeleteSetPermissionTests(TestCase):
     def _new_set(self):
         # Its own distribution: deleting a set deletes an unshared one.
         dist = Distribution.objects.create(name='DS dist', acf_tossup_per_period_count=20,
-                                           acf_bonus_per_period_count=20, vhsl_bonus_per_period_count=0)
+                                           acf_bonus_per_period_count=20)
         qset = QuestionSet.objects.create(name='DS set', date=timezone.now(), host='h',
                                           owner=self.owner, num_packets=1, distribution=dist)
         qset.co_owners.add(self.coowner)

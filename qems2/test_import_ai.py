@@ -23,14 +23,13 @@ from qems2.qsub.models import (AIReviewRun, Bonus, CategoryTag, Distribution, Di
                                WriterQuestionSetSettings)
 from qems2.qsub.packet_parser import parse_packet_data
 from qems2.qsub.packetizer import auto_packetize, build_quota_dict
-from qems2.qsub.utils import (ACF_STYLE_BONUS, ACF_STYLE_TOSSUP, VHSL_BONUS, InvalidBonus,
-                              InvalidTossup)
+from qems2.qsub.utils import (ACF_STYLE_BONUS, ACF_STYLE_TOSSUP, InvalidTossup)
 
 
 class Base(TestCase):
 
     def setUp(self):
-        for name in (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS, VHSL_BONUS):
+        for name in (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS):
             QuestionType.objects.get_or_create(question_type=name)
         self.user = User.objects.create_superuser('imp_admin', 'imp@t.com', 'pw')
         self.writer = Writer.objects.get(user=self.user)
@@ -65,35 +64,6 @@ class ParserEdgeTests(Base):
         self.assertEqual([t.tossup_answer for t in tus], ['_fine_'])
         self.assertIsInstance(errs[0], InvalidTossup)
         self.assertIn('no question above', str(errs[0]))
-
-    def test_a_vhsl_part_at_the_end_is_an_error_not_a_crash(self):
-        for lines in (['[V10] Name it.'], ['[V10] Name', 'it.']):
-            _t, bns, _te, errs = self.parse(*lines)
-            self.assertEqual(bns, [])
-            self.assertIsInstance(errs[0], InvalidBonus)
-
-    def test_a_wrapped_vhsl_part_is_whole_and_leaves_nothing_behind(self):
-        tus, bns, terr, berr = self.parse(
-            '[V10] Name this', 'thing.', 'ANSWER: _one_ {History - European}',
-            'A stem.', 'ANSWER: _two_')
-        self.assertEqual((terr, berr), ([], []))
-        self.assertEqual(bns[0].part1_text, 'Name this\nthing.')
-        self.assertEqual(bns[0].category, self.european)
-        self.assertEqual(tus[0].tossup_text, 'A stem.')
-
-    def test_an_unanswered_vhsl_part_does_not_take_the_next_answer(self):
-        _t, bns, _te, errs = self.parse('[V10] First.', '[V10] Second.', 'ANSWER: _two_')
-        self.assertEqual([b.part1_text for b in bns], ['Second.'])
-        self.assertEqual(len(errs), 1)
-
-    def test_a_vhsl_bonus_right_after_an_acf_one(self):
-        acf = ['Leadin.', '[10] a', 'ANSWER: _a_', '[10] b', 'ANSWER: _b_', '[10] c', 'ANSWER: _c_']
-        tus, bns, terr, berr = self.parse(*(acf + ['[V10] Name it.', 'ANSWER: _v_']))
-        self.assertEqual((tus, terr, berr), ([], [], []))
-        self.assertEqual([b.part1_text for b in bns], ['a', 'Name it.'])
-        _t, bns, _te, berr = self.parse(*(acf + ['[V10] Name it.']))
-        self.assertEqual((len(bns), len(berr)), (1, 1))
-        self.assertEqual(bns[0].part3_answer, '_c_')
 
     def test_a_category_with_no_subcategory(self):
         for tag in ('{Mythology}', '{Mythology - }'):

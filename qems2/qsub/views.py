@@ -3395,9 +3395,7 @@ def add_bonuses(request, qset_id, bonus_type, packet_id=None):
     bonus_form = []
 
     if (QuestionType.objects.exists()):
-        if (bonus_type == VHSL_BONUS):
-            question_type_id = QuestionType.objects.get(question_type=VHSL_BONUS)
-        elif (bonus_type == ACF_STYLE_BONUS):
+        if (bonus_type == ACF_STYLE_BONUS):
             question_type_id = QuestionType.objects.get(question_type=ACF_STYLE_BONUS)
         else:
             return render(request, 'failure.html',
@@ -5315,7 +5313,6 @@ def clone_distribution(request, dist_id):
     new_dist.created_date = timezone.now()
     new_dist.acf_tossup_per_period_count = source.acf_tossup_per_period_count
     new_dist.acf_bonus_per_period_count = source.acf_bonus_per_period_count
-    new_dist.vhsl_bonus_per_period_count = source.vhsl_bonus_per_period_count
     new_dist.save()
 
     # Entries have no ordering field — they display in the order they were
@@ -8467,7 +8464,7 @@ def convert_bonus(request):
             qset = _question_set_of(bonus)
             if _may_edit_question(user, bonus):
                 target_type = request.POST['target_type']
-                if (target_type == ACF_STYLE_BONUS or target_type == VHSL_BONUS):
+                if (target_type == ACF_STYLE_BONUS):
                     result = bonus_to_bonus(bonus, target_type)
                     if result:
                         redirect_url = '/edit_bonus/{}/'.format(result.id)
@@ -8859,19 +8856,6 @@ def bulk_change_set(request, qset_id):
                     message = "Successfully converted question type to ACF-style bonuses."
                     message_class = 'alert-box success'
                     cache.clear()
-
-                    return render(request, 'bulk_change_set.html',
-                                             {'user': user,
-                                              **_bulk_change_lists(qset),
-                                              'qset': qset,
-                                              'message': message,
-                                              'message_class': message_class})
-                elif (operation == 'convert-to-vhsl-bonus'):
-                    bulk_convert_to_vhsl_bonus(change_tossups, change_bonuses, qset, user)
-                    message = "Successfully converted question type to VHSL bonuses."
-                    message_class = 'alert-box success'
-                    cache.clear()
-
 
                     return render(request, 'bulk_change_set.html',
                                              {'user': user,
@@ -10346,9 +10330,15 @@ def packet_revision(request, packet_id):
                                     'questions': _packet_question_revisions(packet)}))
 
 
+BONUS_DIFFICULTY_FIELDS = ['part1_difficulty', 'part2_difficulty', 'part3_difficulty']
+
+
 def _inline_edit_fields(question, qtype):
-    """The question's editable prose, as the inline editor shows it."""
+    """The question's editable text, as the inline editor shows it. A bonus
+    carries its part difficulties too: they are the letter in [10e]."""
     names = [f for f, _label in SUGGESTABLE_FIELDS[qtype]]
+    if qtype == 'bonus':
+        names += BONUS_DIFFICULTY_FIELDS
     return {f: (getattr(question, f, '') or '') for f in names}
 
 
@@ -10409,8 +10399,7 @@ def inline_save_question(request):
             'html': question.to_html(fancy_answers=True),
         }), status=409)
 
-    # Only the prose fields, and only the ones actually sent -- the editor
-    # shows a bonus's parts but a VHSL bonus posts just the one.
+    # Only the prose fields, and only the ones actually sent.
     changed_any = False
     for field, _label in SUGGESTABLE_FIELDS[qtype]:
         if field not in request.POST:
@@ -10419,6 +10408,12 @@ def inline_save_question(request):
         if (getattr(question, field, '') or '') != value:
             setattr(question, field, value)
             changed_any = True
+    if qtype == 'bonus':
+        for field in BONUS_DIFFICULTY_FIELDS:
+            value = request.POST.get(field)
+            if value in ('', 'e', 'm', 'h') and (getattr(question, field) or '') != value:
+                setattr(question, field, value)
+                changed_any = True
     if not changed_any:
         return HttpResponse(json.dumps({
             'ok': True, 'unchanged': True, 'revision': current,
@@ -10427,7 +10422,7 @@ def inline_save_question(request):
     try:
         question.is_valid()
     except (InvalidTossup, InvalidBonus) as e:
-        return HttpResponse(json.dumps({'ok': False, 'error': str(e)}), status=400)
+        return HttpResponse(json.dumps({'ok': False, 'error': e.reason or 'The {0} is not valid.'.format(e.args[0])}), status=400)
 
     question.save_question(edit_type=QUESTION_CHANGE, changer=user)
     cache.clear()
@@ -10436,8 +10431,7 @@ def inline_save_question(request):
     if qtype == 'tossup':
         max_length = qset.max_acf_tossup_length
     else:
-        max_length = (qset.max_vhsl_bonus_length if question.get_bonus_type() == VHSL_BONUS
-                      else qset.max_acf_bonus_length)
+        max_length = qset.max_acf_bonus_length
     changed_label = timezone.localtime(question.last_changed_date).strftime('%m/%d/%y %H:%M')
     name = '{0} {1}'.format(user.user.first_name, user.user.last_name).strip() or user.user.username
     return HttpResponse(json.dumps({
@@ -10523,8 +10517,7 @@ def view_packet(request, packet_id):
     tossups = [item(t, 'tossup', '/edit_tossup/', qset.tossups_per_packet, qset.max_acf_tossup_length, tossup_changers)
                for t in packet_tossups]
     bonuses = [item(b, 'bonus', '/edit_bonus/', qset.bonuses_per_packet,
-                    qset.max_vhsl_bonus_length if b.get_bonus_type() == VHSL_BONUS else qset.max_acf_bonus_length,
-                    bonus_changers)
+                    qset.max_acf_bonus_length, bonus_changers)
                for b in packet_bonuses]
 
     # Extras beyond the per-packet quota (tiebreakers). Summarized up top so the
@@ -10592,7 +10585,6 @@ def view_packet(request, packet_id):
         for b in packet_bonuses:
             edit_payload['bonus-{0}'.format(b.id)] = {
                 'qtype': 'bonus', 'fields': _inline_edit_fields(b, 'bonus'),
-                'bonus_type': 'vhsl' if b.get_bonus_type() == VHSL_BONUS else 'acf',
                 'revision': _question_revision(b)}
 
     interleaved = []
@@ -12017,8 +12009,7 @@ def _bonus_difficulty_orders(qset):
     """How the set's bonuses order their parts by difficulty -- e/m/h, m/h/e,
     and so on -- with the bonuses that carry no (or incomplete) difficulty
     tags listed so they can be given them. A set usually wants its orders
-    mixed rather than always easy-first, and this is where the skew shows.
-    VHSL bonuses have no parts to order and are left out."""
+    mixed rather than always easy-first, and this is where the skew shows."""
     from collections import OrderedDict
     letters = {'e': 'easy', 'm': 'medium', 'h': 'hard'}
     orders = {}
@@ -12026,8 +12017,6 @@ def _bonus_difficulty_orders(qset):
     total = 0
     for b in (qset.bonus_set.select_related('packet', 'question_type')
               .order_by('packet__packet_name', 'question_number', 'id')):
-        if b.get_bonus_type() == VHSL_BONUS:
-            continue
         total += 1
         diffs = [(getattr(b, 'part{0}_difficulty'.format(i)) or '').strip().lower() for i in (1, 2, 3)]
         where = ('{0} #{1}'.format(b.packet.packet_name, b.question_number)
@@ -14588,14 +14577,11 @@ def _tossup_reading(tossup):
 
 def _bonus_reading(bonus):
     """Turn a bonus into the data the play UI reveals part-by-part."""
-    is_acf = bonus.get_bonus_type() == ACF_STYLE_BONUS
-    leadin_html = get_formatted_question_html(bonus.leadin, False, True, False, False) if is_acf else ''
+    leadin_html = get_formatted_question_html(bonus.leadin, False, True, False, False)
     parts = []
     fields = [(bonus.part1_text, bonus.part1_answer, bonus.part1_difficulty),
               (bonus.part2_text, bonus.part2_answer, bonus.part2_difficulty),
               (bonus.part3_text, bonus.part3_answer, bonus.part3_difficulty)]
-    if not is_acf:
-        fields = fields[:1]
     for text, answer, difficulty in fields:
         if text is None or text == '':
             continue

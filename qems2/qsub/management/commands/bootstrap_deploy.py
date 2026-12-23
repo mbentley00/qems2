@@ -15,7 +15,7 @@ from django.contrib.auth.models import User
 from django.contrib.sites.models import Site
 
 from qems2.qsub.models import QuestionType
-from qems2.qsub.utils import ACF_STYLE_TOSSUP, ACF_STYLE_BONUS, VHSL_BONUS
+from qems2.qsub.utils import ACF_STYLE_TOSSUP, ACF_STYLE_BONUS
 
 
 def sync_site(stdout=None):
@@ -49,7 +49,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         sync_site(self.stdout)
 
-        for qtype in (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS, VHSL_BONUS):
+        for qtype in (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS):
             obj, created = QuestionType.objects.get_or_create(question_type=qtype)
             self.stdout.write(('created' if created else 'exists') + ' question type: ' + qtype)
 

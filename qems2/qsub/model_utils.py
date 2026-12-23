@@ -312,13 +312,6 @@ def bulk_convert_to_acf_style_bonus(tossups, bonuses, qset, user):
     for bonus in bonuses:
         bonus_to_bonus(bonus, ACF_STYLE_BONUS)
 
-def bulk_convert_to_vhsl_bonus(tossups, bonuses, qset, user):
-    for tossup in tossups:
-        tossup_to_bonus(tossup, VHSL_BONUS)
-    
-    for bonus in bonuses:
-        bonus_to_bonus(bonus, VHSL_BONUS)
-
 def tossup_to_bonus(tossup, output_question_type):
     if (output_question_type == ACF_STYLE_BONUS):
         if (tossup.get_tossup_type() == ACF_STYLE_TOSSUP):
@@ -328,26 +321,10 @@ def tossup_to_bonus(tossup, output_question_type):
             # CharField(500) and a tossup runs to 725 characters, so anything
             # near full length made the save fail outright on Postgres (SQLite
             # does not enforce the width, so this only ever broke in
-            # production). part1_text is a TextField, and this matches what the
-            # VHSL conversion below already does.
+            # production). part1_text is a TextField.
             bonus.leadin = ""
             bonus.part1_answer = tossup.tossup_answer
             bonus.part1_text = tossup.tossup_text
-            bonus.part2_text = ""
-            bonus.part2_answer = ""
-            bonus.part3_text = ""
-            bonus.part3_answer = ""
-            bonus.save_question(QUESTION_CREATE, tossup.author)
-            move_comments_to_bonus(tossup, bonus)
-            tossup.delete()
-            return bonus
-    elif (output_question_type == VHSL_BONUS):
-        if (tossup.get_tossup_type() == ACF_STYLE_TOSSUP):
-            bonus = copy_to_bonus(tossup)
-            bonus.part1_text = tossup.tossup_text
-            bonus.part1_answer = tossup.tossup_answer
-            bonus.question_type = QuestionType.objects.get(question_type=VHSL_BONUS)
-            bonus.leadin = ""
             bonus.part2_text = ""
             bonus.part2_answer = ""
             bonus.part3_text = ""
@@ -362,49 +339,18 @@ def tossup_to_tossup(tossup, output_question_type):
     pass # No-op for now since there's just one type of tossup
 
 def bonus_to_bonus(bonus, output_question_type):
-    if (output_question_type == ACF_STYLE_BONUS):
-        if (bonus.get_bonus_type() == VHSL_BONUS):
-            bonus.question_type = QuestionType.objects.get(question_type=ACF_STYLE_BONUS)
-            bonus.leadin = ""
-            bonus.part2_text = ""
-            bonus.part2_answer = ""
-            bonus.part3_text = ""
-            bonus.part3_answer = ""
-            bonus.save_question(QUESTION_CREATE, bonus.author)
-            return bonus
-    elif (output_question_type == VHSL_BONUS):
-        if (bonus.get_bonus_type() == ACF_STYLE_BONUS):
-            bonus.question_type = QuestionType.objects.get(question_type=VHSL_BONUS)
-            bonus.part1_text = bonus.leadin + " " + bonus.part1_text + " " + bonus.part1_answer + " " + bonus.part2_text + " " + bonus.part2_answer + " " + bonus.part3_text + " " + bonus.part3_answer
-            bonus.leadin = ""
-            bonus.part2_text = ""
-            bonus.part2_answer = ""
-            bonus.part3_text = ""
-            bonus.part3_answer = ""
-            bonus.save_question(QUESTION_CREATE, bonus.author)
-            return bonus
-    return None
+    pass # No-op, as for tossups
 
 def bonus_to_tossup(bonus, output_question_type):
     if (output_question_type == ACF_STYLE_TOSSUP):
-        if (bonus.get_bonus_type() == VHSL_BONUS):
-            tossup = copy_to_tossup(bonus)
-            tossup.question_type = QuestionType.objects.get(question_type=ACF_STYLE_TOSSUP)
-            tossup.tossup_text = bonus.part1_text
-            tossup.tossup_answer = bonus.part1_answer
-            tossup.save_question(QUESTION_CREATE, bonus.author)
-            move_comments_to_tossup(bonus, tossup)
-            bonus.delete()
-            return tossup
-        elif (bonus.get_bonus_type() == ACF_STYLE_BONUS):
-            tossup = copy_to_tossup(bonus)
-            tossup.question_type = QuestionType.objects.get(question_type=ACF_STYLE_TOSSUP)
-            tossup.tossup_text = bonus.leadin + " " + bonus.part1_text + " " + bonus.part1_answer + " " + bonus.part2_text + " " + bonus.part2_answer + " " + bonus.part3_text + " " + bonus.part3_answer
-            tossup.tossup_answer = bonus.part1_answer
-            tossup.save_question(QUESTION_CREATE, bonus.author)
-            move_comments_to_tossup(bonus, tossup)
-            bonus.delete()
-            return tossup
+        tossup = copy_to_tossup(bonus)
+        tossup.question_type = QuestionType.objects.get(question_type=ACF_STYLE_TOSSUP)
+        tossup.tossup_text = bonus.leadin + " " + bonus.part1_text + " " + bonus.part1_answer + " " + bonus.part2_text + " " + bonus.part2_answer + " " + bonus.part3_text + " " + bonus.part3_answer
+        tossup.tossup_answer = bonus.part1_answer
+        tossup.save_question(QUESTION_CREATE, bonus.author)
+        move_comments_to_tossup(bonus, tossup)
+        bonus.delete()
+        return tossup
     return None                        
         
 def copy_to_tossup(bonus):

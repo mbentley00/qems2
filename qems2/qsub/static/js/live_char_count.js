@@ -10,8 +10,7 @@
  *   data-max      the limit for this question type (0 or absent = no limit)
  *   data-fields    comma-separated ids of the textareas to sum
  * Its text is the starting count (the server-rendered one when editing a saved
- * question, 0 on an add page). Fields named but not on the page are skipped, so
- * one list covers an ACF bonus and a VHSL one alike.
+ * question, 0 on an add page). Fields named but not on the page are skipped.
  *
  * Requires: jQuery.
  */

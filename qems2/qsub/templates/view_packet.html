@@ -248,7 +248,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
 {% if not read_only %}
 {{ edit_payload|json_script:"doc-edit-payload" }}
-<script src="{% static 'js/doc_inline_edit.js' %}?v=1"></script>
+<script src="{% static 'js/doc_inline_edit.js' %}?v=2"></script>
 <script src="{% static 'js/doc_anchor_hover.js' %}?v=1"></script>
 {% endif %}
 
@@ -375,8 +375,6 @@ html[data-theme="dark"] .doc-menu-list a:hover, html[data-theme="dark"] .doc-men
 .doc-question.doc-edit-conflict { border-left: 4px solid #c0392b; }
 .doc-edit-block { margin: 6px 0 2px; }
 .doc-edit-field { margin-bottom: 6px; }
-.doc-edit-label { font-size: 0.72rem; font-weight: bold; text-transform: uppercase;
-    letter-spacing: 0.06em; color: #6b7080; margin: 0 0 2px; }
 .doc-edit-input { width: 100%; font-size: 0.95em; margin: 0; }
 .doc-edit-bar { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .doc-edit-bar .button { margin: 0; }

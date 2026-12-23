@@ -19,14 +19,6 @@ def create_acf_packet(qset, packet_name, created_by, regular_distribution, tiebr
     create_period_recursive(question_set, ACF_REGULAR_PERIOD, regular_distribution, packet)
     create_period_recursive(question_set, ACF_TIEBREAKER_PERIOD, tiebreaker_distribution, packet)
     
-# TODO: Add tests
-def create_vhsl_packet(qset, tossup_distribution, bonus_distribution, tiebreaker_distribution):
-    packet = Packet.objects.create(question_set=qset, packet_name=packet_name, created_by=created_by, packet_type=VHSL_PACKET)
-    packet.save()
-    create_period_recursive(question_set, VHSL_TOSSUP_PERIOD, tossup_distribution, packet)
-    create_period_recursive(question_set, VHSL_BONUS_PERIOD, bonus_distribution, packet)
-    create_period_recursive(question_set, VHSL_TIEBREAKER_PERIOD, tiebreaker_distribution, packet)
-    
 # Creates a new period, figures out if it needs to create a new period entry, populates
 # PeriodWideCategoryEntries and OnePeriodCategoryEntries appropriately
 # TODO: Add tests
@@ -57,14 +49,12 @@ def create_one_period_category_entries(period_wide_entry, period):
 
 # TODO: Add tests
 # set the total questions to be an integer, and then store the fractions for random selection
-def assign_pwce(pwce_list, packet_count, total_acf_tossup, total_acf_bonus, total_vhsl_bonus):
+def assign_pwce(pwce_list, packet_count, total_acf_tossup, total_acf_bonus):
     cur_acf_tossup_count = 0
     cur_acf_bonus_count = 0
-    cur_vhsl_bonus_count = 0
     
     acf_tossup_fractions = []
     acf_bonus_fractions = []
-    vhsl_bonus_fractions = []
     
     for pwce in pwce_list:            
         pwce.acf_tossup_total_across_periods = int(pwce.category_entry_for_distribution.acf_tossup_fraction * packet_count)
@@ -75,15 +65,11 @@ def assign_pwce(pwce_list, packet_count, total_acf_tossup, total_acf_bonus, tota
         cur_acf_bonus_count += pwce.acf_bonus_total_across_periods                        
         acf_bonus_fractions = get_fraction_array(pwce, pwce.acf_bonus_total_across_periods)
 
-        pwce.vhsl_bonus_total_across_periods = int(pwce.category_entry_for_distribution.vhsl_bonus_fraction * packet_count)
-        cur_vhsl_bonus_count += pwce.vhsl_bonus_total_across_periods            
-        vhsl_bonus_fractions = get_fraction_array(pwce, pwce.vhsl_bonus_total_across_periods)
         
         pwce.save()
     
     get_pwce_from_fractions(acf_tossup_fractions, ACF_STYLE_TOSSUP, total_acf_tossup - cur_acf_tossup_count)        
     get_pwce_from_fractions(acf_bonus_fractions, ACF_STYLE_BONUS, total_acf_bonus - cur_acf_bonus_count)
-    get_pwce_from_fractions(vhsl_bonus_fractions, VHSL_BONUS, total_vhsl_bonus - cur_vhsl_bonus_count)    
     
 def get_fraction_array(pwce, value):
     fractions = []
@@ -118,9 +104,6 @@ def get_pwce_from_fractions(fractions, question_type, items_to_process, seed=-1)
             pwce.save()
         elif (question_type == ACF_STYLE_BONUS):
             pwce.acf_bonus_total_across_periods += 1
-            pwce.save()
-        elif (question_type == VHSL_BONUS):
-            pwce.vhsl_bonus_total_across_periods += 1
             pwce.save()
                     
         # Remove this from the list of eligible categories to choose from
@@ -206,8 +189,6 @@ class DistributionRequirement():
     acf_tossups_needed = 0
     acf_bonuses_written = 0
     acf_bonuses_needed = 0
-    vhsl_bonuses_written = 0
-    vhsl_bonuses_needed = 0
     category_entry = None
     period_name = ''
     
@@ -222,9 +203,6 @@ class DistributionRequirement():
             return False
             
         if (self.acf_bonuses_written < self.acf_bonuses_needed):
-            return False
-            
-        if (self.vhsl_bonuses_writen < self.vhsl_bonuses_needed):
             return False
             
         return True

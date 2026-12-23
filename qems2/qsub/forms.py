@@ -97,7 +97,6 @@ class QuestionSetForm(forms.ModelForm):
 
     class Meta:
         model = QuestionSet
-        # max_vhsl_bonus_length excluded: VHSL support has been removed from the UI.
         # tossups_per_packet / bonuses_per_packet are managed on the packetization
         # page, not this form; leaving them in made the form (which never renders
         # them) fail validation on every submit, so edits silently didn't save.
@@ -108,7 +107,7 @@ class QuestionSetForm(forms.ModelForm):
         # The per-packet distribution's fields live on the Distribution page.
         # Left here, a settings save -- which never renders them -- would
         # turn the distribution off and zero the extras.
-        exclude = ['owner', 'address', 'host', 'max_vhsl_bonus_length',
+        exclude = ['owner', 'address', 'host',
                    'tossups_per_packet', 'bonuses_per_packet',
                    'approval_status', 'approval_date',
                    'per_packet_distribution', 'tiebreak_tossups_per_packet',
@@ -468,13 +467,6 @@ class BonusForm(forms.ModelForm):
                 print('Non-existent question set!')
                 self.fields['category'] = forms.ModelChoiceField(queryset=DistributionEntry.objects.none(), empty_label=None)
 
-        if question_type and question_type == VHSL_BONUS:
-            self.fields['leadin'].widget.attrs['style'] = 'display:none'
-            self.fields['part2_text'].widget.attrs['style'] = 'display:none'
-            self.fields['part2_answer'].widget.attrs['style'] = 'display:none'
-            self.fields['part3_text'].widget.attrs['style'] = 'display:none'
-            self.fields['part3_answer'].widget.attrs['style'] = 'display:none'
-
         if role in ('writer', 'proofreader'):
             # if this bonus is being submitted by a writer we don't need to show them the edited/locked checkboxes
             self.fields['locked'].widget.attrs['readonly'] = 'readonly'
@@ -491,7 +483,6 @@ class DistributionForm(forms.ModelForm):
 
     acf_tossup_per_period_count = forms.CharField(widget=forms.HiddenInput, required=False)
     acf_bonus_per_period_count = forms.CharField(widget=forms.HiddenInput, required=False)
-    vhsl_bonus_per_period_count = forms.CharField(widget=forms.HiddenInput, required=False)
 
     public = forms.BooleanField(
         required=False, label='Publicly viewable',
@@ -505,7 +496,7 @@ class DistributionForm(forms.ModelForm):
     class Meta:
         model = Distribution
         fields = ['name', 'public', 'archived', 'acf_tossup_per_period_count',
-                  'acf_bonus_per_period_count', 'vhsl_bonus_per_period_count']
+                  'acf_bonus_per_period_count']
 
     def clean_archived(self):
         """As QuestionSetForm.clean_archived: only whoever made the

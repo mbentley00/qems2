@@ -589,7 +589,7 @@ $(function () {
            (*) or (+). Power comes from the mark, not from bold markup, so the
            bold is display only -- <span class="q-power">, which the markup
            conversion reads as plain text. */
-        var showsPower = textarea.id === 'id_tossup_text' ||
+        var showsPower = opts.showsPower || textarea.id === 'id_tossup_text' ||
                          textarea.id === 'unified-tossup-text';
         var POWER_MARK = /\((?:\*|\+)\)/g;
 
@@ -884,7 +884,8 @@ $(function () {
         // [10] and notes already there. An answer line's note goes at its end.
         function insertNote(note) {
             var marked = '\\N' + note + '\\N';
-            var whole = textarea.id === 'id_questions' || textarea.id === 'unified-bonus-text';
+            var whole = textarea.id === 'id_questions' || textarea.id === 'unified-bonus-text' ||
+                opts.wholeBonus;
             var at = whole ? caretLine() : 0;
             syncDown();
             var lines = String($ta.val() || '').split('\n');
@@ -902,7 +903,7 @@ $(function () {
                     lines[at] = (line.replace(/\s+$/, '') + ' ' + marked).trim();
                 } else {
                     var lead = line.match(
-                        /^\s*(?:\[V?\d+[emh]?\]\s*|\d+\.\s+)?(?:\\N[\s\S]*?\\N\s*)*/i)[0];
+                        /^\s*(?:\[\d+[emh]?\]\s*|\d+\.\s+)?(?:\\N[\s\S]*?\\N\s*)*/i)[0];
                     lines[at] = (lead && !/\s$/.test(lead) ? lead + ' ' : lead) +
                         marked + ' ' + line.slice(lead.length);
                 }
@@ -1193,10 +1194,10 @@ $(function () {
 
     /* ---------- Category tag insertion (Type Questions page) ---------- */
 
-    // The parser's own line shapes (packet_parser.py: ansregex, bpart_regex,
-    // vhsl_bpart_regex), which are what decide where one question ends.
+    // The parser's own line shapes (packet_parser.py: ansregex,
+    // bpart_regex), which are what decide where one question ends.
     var ANSWER_LINE = /^a..?wers?:/i;
-    var BONUS_PART_LINE = /^\[V?\d+[emh]?\]/i;
+    var BONUS_PART_LINE = /^\[\d+[emh]?\]/i;
 
     // Group a run of typed questions into blocks of line indexes. An ANSWER
     // line closes a question -- unless the next line is another [10] part, in

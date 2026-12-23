@@ -408,7 +408,6 @@ class QuestionSet (models.Model):
     #tiebreak_dist = models.ForeignKey('TieBreakDistribution')
     max_acf_tossup_length = models.PositiveIntegerField(default=725)
     max_acf_bonus_length = models.PositiveIntegerField(default=650)
-    max_vhsl_bonus_length = models.PositiveIntegerField(default=100)
     char_count_ignores_pronunciation_guides = models.BooleanField(default=True)
 
     # When true, only a parenthetical with quotation marks in it — ("DID-er-OW")
@@ -488,7 +487,7 @@ class QuestionSet (models.Model):
     # settings form is a trap. The set form is posted from more than the one
     # page that renders this input, and a field those posts don't carry fails
     # validation and silently saves nothing -- which is what happened to
-    # max_vhsl_bonus_length and the packetization counts (see forms.py).
+    # the packetization counts (see forms.py).
     discord_spoiler_chunk_max = models.PositiveIntegerField(default=160, blank=True)
     # Bold the power region as ONE **...** run spanning its spoilers, rather
     # than bolding each spoiler's own text. Off by default, and deliberately:
@@ -1122,7 +1121,6 @@ class Distribution(models.Model):
     name = models.CharField(max_length=100)
     acf_tossup_per_period_count = models.PositiveIntegerField(default=20)
     acf_bonus_per_period_count = models.PositiveIntegerField(default=20)
-    vhsl_bonus_per_period_count = models.PositiveIntegerField(default=0)
     # Who created this distribution. Lets the creator view/edit it before it's
     # attached to any of their question sets (a brand-new distribution belongs
     # to no set yet, so set-membership alone wouldn't grant access).
@@ -1268,7 +1266,6 @@ class CategoryEntryForDistribution (models.Model):
     # i.e. 2.2, which means between 2 and 3 weighted towards 2
     acf_tossup_fraction = models.DecimalField(null=True, max_digits=5, decimal_places=1)
     acf_bonus_fraction = models.DecimalField(null=True, max_digits=5, decimal_places=1)
-    vhsl_bonus_fraction = models.DecimalField(null=True, max_digits=5, decimal_places=1)
 
     # Min/max questions of all types in one period for this category      
     min_total_questions_in_period = models.PositiveIntegerField(null=True)
@@ -1301,18 +1298,6 @@ class CategoryEntryForDistribution (models.Model):
         else:
             return self.get_acf_bonus_integer()
 
-    def get_vhsl_bonus_integer(self):
-        return int(self.vhsl_bonus_fraction)
-        
-    def get_vhsl_bonus_remainder(self):
-        return round(self.vhsl_bonus_fraction - self.get_vhsl_bonus_integer(), 3)
-
-    def get_vhsl_bonus_upper_bound(self):
-        if (self.get_vhsl_bonus_remainder() > 0):
-            return self.get_vhsl_bonus_integer() + 1
-        else:
-            return self.get_vhsl_bonus_integer()
-
     def __str__(self):
         return str(self.category_entry)
 
@@ -1327,43 +1312,37 @@ class PeriodWideEntry (models.Model):
     # Current number of questions across all categories
     acf_tossup_cur = models.PositiveIntegerField(default=0) 
     acf_bonus_cur = models.PositiveIntegerField(default=0) 
-    vhsl_bonus_cur = models.PositiveIntegerField(default=0)
     
     # Total needed number of questions across all categories
     acf_tossup_total = models.PositiveIntegerField(null=True) 
     acf_bonus_total = models.PositiveIntegerField(null=True) 
-    vhsl_bonus_total = models.PositiveIntegerField(null=True)
     
     def reset_current_values(self):
         self.acf_tossup_cur = 0  
         self.acf_bonus_cur = 0
-        self.vhsl_bonus_cur = 0
         self.save()
         
     def reset_total_values(self):
         self.acf_tossup_total = 0
         self.acf_bonus_total = 0
-        self.vhsl_bonus_total = 0
         self.save()
 
     def __str__(self):
         return str(self.period_type) + ' for ' + str(self.question_set)
 
 # A period is a part of a packet.  For instance, it might be the regular tossup/bonus
-# part of an mACF set.  It could also be the VHSL bonus round or a tiebreaker period.
+# part of an mACF set.  It could also be a tiebreaker period.
 class Period (models.Model):
-    name = models.CharField(max_length=200) # i.e. "VHSL Tossup Period 1"
+    name = models.CharField(max_length=200) # i.e. "ACF Regular Period"
     packet = models.ForeignKey(Packet, on_delete=models.CASCADE)
     period_wide_entry = models.ForeignKey(PeriodWideEntry, on_delete=models.CASCADE)
     
     acf_tossup_cur = models.PositiveIntegerField(default=0) 
     acf_bonus_cur = models.PositiveIntegerField(default=0) 
-    vhsl_bonus_cur = models.PositiveIntegerField(default=0)
  
     def reset_current_values(self):
         self.acf_tossup_cur = 0  
         self.acf_bonus_cur = 0
-        self.vhsl_bonus_cur = 0
         self.save()
         
     def __str__(self):
@@ -1379,23 +1358,19 @@ class PeriodWideCategoryEntry(models.Model):
     # Current number of tossups/bonuses across all periods (with this distribution) for this category
     acf_tossup_cur_across_periods = models.PositiveIntegerField(default=0) 
     acf_bonus_cur_across_periods = models.PositiveIntegerField(default=0) 
-    vhsl_bonus_cur_across_periods = models.PositiveIntegerField(default=0)    
     
     # Total expected number of tossups/bonuses across all periods (with this distribution) for this category
     acf_tossup_total_across_periods = models.PositiveIntegerField(null=True) 
     acf_bonus_total_across_periods = models.PositiveIntegerField(null=True) 
-    vhsl_bonus_total_across_periods = models.PositiveIntegerField(null=True)
             
     def reset_current_values(self):
         self.acf_tossup_cur_across_periods = 0
         self.acf_bonus_cur_across_periods = 0
-        self.vhsl_bonus_cur_across_periods = 0
         self.save()
         
     def reset_total_values(self):
         self.acf_tossup_total_across_periods = 0
         self.acf_bonus_total_across_periods = 0
-        self.vhsl_bonus_total_across_periods = 0
         self.save()
         
     def get_category_type(self):
@@ -1406,7 +1381,7 @@ class PeriodWideCategoryEntry(models.Model):
 
 # This class tracks the requirements for a particular category in one period.
 # For instance, it could track how many literature questions are needed in
-# the VHSL bonus round (i.e. second period) of Round 5 of a tournament.
+# the regular period of Round 5 of a tournament.
 class OnePeriodCategoryEntry(models.Model):
     period = models.ForeignKey(Period, on_delete=models.CASCADE)
     period_wide_category_entry = models.ForeignKey(PeriodWideCategoryEntry, on_delete=models.CASCADE)
@@ -1414,13 +1389,12 @@ class OnePeriodCategoryEntry(models.Model):
     # Current number of tossups/bonuses in this period for this category
     acf_tossup_cur_in_period = models.PositiveIntegerField(default=0) 
     acf_bonus_cur_in_period = models.PositiveIntegerField(default=0) 
-    vhsl_bonus_cur_in_period = models.PositiveIntegerField(default=0)
 
     def get_linked_category_entry_for_distribution(self):
         return self.period_wide_category_entry.category_entry_for_distribution
         
     def get_total_questions_all_types(self):
-        return self.acf_tossup_cur_in_period + self.acf_bonus_cur_in_period + self.vhsl_bonus_cur_in_period
+        return self.acf_tossup_cur_in_period + self.acf_bonus_cur_in_period
         
     def is_under_max_total_questions_limit(self):
         max_total_questions = self.get_linked_category_entry_for_distribution().max_total_questions_in_period
@@ -1437,13 +1411,9 @@ class OnePeriodCategoryEntry(models.Model):
     def is_over_min_acf_bonus_limit(self):
         return (self.acf_bonus_cur_in_period > self.get_linked_category_entry_for_distribution().get_acf_bonus_upper_bound())
 
-    def is_over_min_vhsl_bonus_limit(self):
-        return (self.vhsl_bonus_cur_in_period > self.get_linked_category_entry_for_distribution().get_vhsl_bonus_upper_bound())
-
     def reset_current_values(self):
         self.acf_tossup_cur_in_period = 0
         self.acf_bonus_cur_in_period = 0
-        self.vhsl_bonus_cur_in_period = 0
         self.save()
     
     def __str__(self):
@@ -2347,8 +2317,7 @@ class Bonus(CoCreditMixin, models.Model):
     question_set = models.ForeignKey(QuestionSet, on_delete=models.CASCADE)
     period = models.ForeignKey(Period, on_delete=models.CASCADE, null=True)
 
-    # Leadins and part 2 and 3 aren't required in VHSL, so allow nulls
-    # The is_valid method will make sure that ACF bonuses have these values
+    # Nullable in the database; the is_valid method makes sure they are there.
     leadin = models.CharField(max_length=500, null=True)
     part1_text = models.TextField()
     part1_answer = models.TextField()
@@ -2450,10 +2419,7 @@ class Bonus(CoCreditMixin, models.Model):
         super(Bonus, self).save(*args, **kwargs)
 
     def __str__(self):
-        if (self.get_bonus_type() == ACF_STYLE_BONUS):
-            return '{0!s}...'.format(strip_markup(get_answer_no_formatting(self.part1_answer))[0:40])
-        else:
-            return '{0!s}...'.format(strip_markup(get_answer_no_formatting(self.part1_answer))[0:40])
+        return '{0!s}...'.format(strip_markup(get_answer_no_formatting(self.part1_answer))[0:40])
 
     def to_json(self):
 
@@ -2549,36 +2515,23 @@ class Bonus(CoCreditMixin, models.Model):
         return problems
 
     def leadin_to_html(self):
-        output = ''
-        quoted = self.guides_require_quotes()
-        if (self.get_bonus_type() == ACF_STYLE_BONUS):
-            return get_formatted_question_html(self.leadin, False, True, False, False, guidesRequireQuotes=quoted)
-        elif (self.get_bonus_type() == VHSL_BONUS):
-            return get_formatted_question_html(self.part1_text, False, True, False, False, guidesRequireQuotes=quoted)
-        return output
+        return get_formatted_question_html(self.leadin, False, True, False, False,
+                                           guidesRequireQuotes=self.guides_require_quotes())
 
     def to_plain_text(self, include_category=False, include_character_count=False):
         output = ''
 
-        if (self.get_bonus_type() == ACF_STYLE_BONUS):
-            output = output + self.leadin + "\n"
-            output = output + "[10" + self.part1_difficulty + "] " + self.part1_text + "\n"
-            output = output + "ANSWER: " + self.part1_answer + "\n"
-            output = output + "[10" + self.part2_difficulty + "] " + self.part2_text + "\n"
-            output = output + "ANSWER: " + self.part2_answer + "\n"
-            output = output + "[10" + self.part3_difficulty + "] " + self.part3_text + "\n"
-            output = output + "ANSWER: " + self.part3_answer + "\n"
-            if (include_category and self.category is not None):
-                output = output + str(self.category) + "\n"
-            if (include_character_count):
-                output = output + str(self.character_count()) + "\n"
-        elif (self.get_bonus_type() == VHSL_BONUS):
-            output = output + "[10] " + self.part1_text + "\n"
-            output = output + "ANSWER: " + self.part1_answer + "\n"
-            if (include_category and self.category is not None):
-                output = output + str(self.category) + "\n"
-            if (include_character_count):
-                output = output + str(self.character_count()) + "\n"
+        output = output + self.leadin + "\n"
+        output = output + "[10" + self.part1_difficulty + "] " + self.part1_text + "\n"
+        output = output + "ANSWER: " + self.part1_answer + "\n"
+        output = output + "[10" + self.part2_difficulty + "] " + self.part2_text + "\n"
+        output = output + "ANSWER: " + self.part2_answer + "\n"
+        output = output + "[10" + self.part3_difficulty + "] " + self.part3_text + "\n"
+        output = output + "ANSWER: " + self.part3_answer + "\n"
+        if (include_category and self.category is not None):
+            output = output + str(self.category) + "\n"
+        if (include_character_count):
+            output = output + str(self.character_count()) + "\n"
         
         return output
 
@@ -2589,16 +2542,12 @@ class Bonus(CoCreditMixin, models.Model):
             return get_formatted_question_html(text, False, True, False, False, guidesRequireQuotes=quoted)
 
         out = '<div class="af-question">'
-        if self.get_bonus_type() == ACF_STYLE_BONUS:
-            out += '<p>' + fmt(self.leadin) + '</p>'
-            for part in (1, 2, 3):
-                out += '<p>[10{0}] {1}</p>'.format(getattr(self, 'part{0}_difficulty'.format(part)),
-                                                   fmt(getattr(self, 'part{0}_text'.format(part))))
-                out += fancy_answer_html(self, getattr(self, 'part{0}_answer'.format(part)),
-                                         self.answer_structure(part))
-        else:
-            out += '<p>' + fmt(self.part1_text) + '</p>'
-            out += fancy_answer_html(self, self.part1_answer, self.answer_structure(1))
+        out += '<p>' + fmt(self.leadin) + '</p>'
+        for part in (1, 2, 3):
+            out += '<p>[10{0}] {1}</p>'.format(getattr(self, 'part{0}_difficulty'.format(part)),
+                                               fmt(getattr(self, 'part{0}_text'.format(part))))
+            out += fancy_answer_html(self, getattr(self, 'part{0}_answer'.format(part)),
+                                     self.answer_structure(part))
         return out + '</div>'
 
     def to_html(self, include_category=False, include_character_count=False, fancy_answers=False):
@@ -2612,13 +2561,11 @@ class Bonus(CoCreditMixin, models.Model):
             if include_category and self.category is not None:
                 output = output + "<p><strong>Category:</strong> " + label_html(self.category) + "</p>"
             if include_character_count:
-                limit = (self.question_set.max_vhsl_bonus_length
-                         if self.get_bonus_type() == VHSL_BONUS
-                         else self.question_set.max_acf_bonus_length)
+                limit = self.question_set.max_acf_bonus_length
                 char_count = self.character_count()
                 css_class = "class='over-char-limit'" if char_count > limit else ''
                 output = output + "<p><strong " + css_class + ">Character Count:</strong> " + str(char_count) + "/" + str(limit) + "</p>"
-        elif (self.get_bonus_type() == ACF_STYLE_BONUS):
+        else:
             output = output + "<p>" + get_formatted_question_html(self.leadin, False, True, False, False, guidesRequireQuotes=quoted) + "<br />"
             output = output + "[10" + self.part1_difficulty + "] " + get_formatted_question_html(self.part1_text, False, True, False, False, guidesRequireQuotes=quoted) + "<br />"
             output = output + "ANSWER: " + get_formatted_question_html(self.part1_answer, True, True, False, False, guidesRequireQuotes=quoted) + "<br />"
@@ -2640,97 +2587,41 @@ class Bonus(CoCreditMixin, models.Model):
                 else:
                     output = output + "<p><strong>Character Count:</strong> " + str(char_count) + "</p>"
 
-        elif (self.get_bonus_type() == VHSL_BONUS):
-            output = output + "<p>" + get_formatted_question_html(self.part1_text, False, True, False, False, guidesRequireQuotes=quoted) + "<br />"
-            output = output + "ANSWER: " + get_formatted_question_html(self.part1_answer, True, True, False, False, guidesRequireQuotes=quoted) + "</p>"
-
-            if (include_category and self.category is not None):
-                output = output + "<p><strong>Category:</strong> " + label_html(self.category) + "</p>"
-
-            if (include_character_count):
-                char_count = self.character_count()
-                css_class = ''
-                if (self.get_question_set() is not None):
-                    if (self.character_count() > self.question_set.max_vhsl_bonus_length):
-                        css_class = "class='over-char-limit'"
-                    output = output + "<p><strong " + css_class + ">Character Count:</strong> " + str(char_count)  + "/" + str(self.question_set.max_vhsl_bonus_length) + "</p>"
-                else:
-                    output = output + "<p><strong>Character Count:</strong> " + str(char_count) + "</p>"
-
         return output
 
     def is_valid(self):
 
-        if (self.get_bonus_type() == ACF_STYLE_BONUS):
-            print("valid acf")
+        if self.leadin == '':
+            raise InvalidBonus('leadin', self.leadin, self.question_number,
+                               reason='The leadin is empty.')
 
-            if self.leadin == '':
-                raise InvalidBonus('leadin', self.leadin, self.question_number,
-                                   reason='The leadin is empty.')
+        leadin_reason = special_character_imbalance_reason(self.leadin)
+        if leadin_reason is not None:
+            raise InvalidBonus('leadin', self.leadin, self.question_number,
+                               reason=leadin_reason)
 
-            leadin_reason = special_character_imbalance_reason(self.leadin)
-            if leadin_reason is not None:
-                raise InvalidBonus('leadin', self.leadin, self.question_number,
-                                   reason=leadin_reason)
+        answers = [self.part1_answer, self.part2_answer, self.part3_answer]
+        for answer in answers:
+            answer_reason = special_character_imbalance_reason(answer)
+            if answer_reason is not None:
+                raise InvalidBonus('answers', answer, self.question_number,
+                                   reason=answer_reason)
+            if (not does_answerline_have_underlines(answer)):
+                raise InvalidBonus('answers', answer, self.question_number,
+                                   reason='This answer has no underlined portion. Mark '
+                                          'the required part(s) with underscores, e.g. "_France_".')
 
-            answers = [self.part1_answer, self.part2_answer, self.part3_answer]
-            for answer in answers:
-                answer_reason = special_character_imbalance_reason(answer)
-                if answer_reason is not None:
-                    raise InvalidBonus('answers', answer, self.question_number,
-                                       reason=answer_reason)
-                if (not does_answerline_have_underlines(answer)):
-                    raise InvalidBonus('answers', answer, self.question_number,
-                                       reason='This answer has no underlined portion. Mark '
-                                              'the required part(s) with underscores, e.g. "_France_".')
+        parts = [self.part1_text, self.part2_text, self.part3_text]
+        for part in parts:
+            if part == '':
+                raise InvalidBonus('parts', part, self.question_number,
+                                   reason='A bonus part is empty.')
+            part_reason = special_character_imbalance_reason(part)
+            if part_reason is not None:
+                raise InvalidBonus('parts', part, self.question_number,
+                                   reason=part_reason)
 
-            parts = [self.part1_text, self.part2_text, self.part3_text]
-            for part in parts:
-                if part == '':
-                    raise InvalidBonus('parts', part, self.question_number,
-                                       reason='A bonus part is empty.')
-                part_reason = special_character_imbalance_reason(part)
-                if part_reason is not None:
-                    raise InvalidBonus('parts', part, self.question_number,
-                                       reason=part_reason)
-
-            return True
-
-        elif (self.get_bonus_type() == VHSL_BONUS):
-            print("valid vhsl")
-
-            if (self.leadin is not None and self.leadin != ''):
-                raise InvalidBonus('leadin', self.leadin + " (this field should be blank for VHSL bonuses.)", self.question_number)
-            blank_parts = [self.part2_text, self.part2_answer, self.part3_text, self.part3_answer]
-            for blank_part in blank_parts:
-                if (blank_part is not None and blank_part != ''):
-                    raise InvalidBonus('2nd or 3rd part of bonus (this field should be blank for VHSL bonuses.)', blank_part, self.question_number)
-
-            answers = [self.part1_answer]
-            for answer in answers:
-                answer_reason = special_character_imbalance_reason(answer)
-                if answer_reason is not None:
-                    raise InvalidBonus('answer', answer, self.question_number,
-                                       reason=answer_reason)
-                if (not does_answerline_have_underlines(answer)):
-                    raise InvalidBonus('answer', answer, self.question_number,
-                                       reason='This answer has no underlined portion. Mark '
-                                              'the required part(s) with underscores, e.g. "_France_".')
-
-            parts = [self.part1_text]
-            for part in parts:
-                if part == '':
-                    raise InvalidBonus('part', part, self.question_number,
-                                       reason='The bonus part is empty.')
-                part_reason = special_character_imbalance_reason(part)
-                if part_reason is not None:
-                    raise InvalidBonus('part', part, self.question_number,
-                                       reason=part_reason)
-
-            return True
-
-        else:
-            raise InvalidBonus('question_type', self.question_type, self.question_number)
+        return True
 
     def setup_search_fields(self, remove_unicode=True):
         self.search_question_content = " ".join(
@@ -2745,9 +2636,6 @@ class Bonus(CoCreditMixin, models.Model):
             return self.question_set
         except:
             return None
-
-    def get_bonus_type(self):
-        return get_bonus_type_from_question_type(self.question_type)
 
     def get_question_history(self):
         tossups = []
@@ -2778,13 +2666,6 @@ class Bonus(CoCreditMixin, models.Model):
 
         self.last_changed_date = timezone.now()
         stamp_review_fields(self, edit_type, changer)
-
-        if (self.get_bonus_type() == VHSL_BONUS):
-            self.leadin = ''
-            self.part2_text  = ''
-            self.part2_answer = ''
-            self.part3_text = ''
-            self.part3_answer = ''
 
         self.part1_answer = strip_answer_from_answer_line(self.part1_answer)
         self.part2_answer = strip_answer_from_answer_line(self.part2_answer)
@@ -2851,29 +2732,18 @@ class BonusHistory(models.Model):
 
     def to_html(self):
         output = ''
-        if (self.get_bonus_type() == ACF_STYLE_BONUS):
-            output = output + "<p>" + get_formatted_question_html(self.leadin, False, True, False, False) + "<br />"
-            output = output + "[10" + self.part1_difficulty + "] " + get_formatted_question_html(self.part1_text, False, True, False, False) + "<br />"
-            output = output + "ANSWER: " + get_formatted_question_html(self.part1_answer, True, True, False, False) + "<br />"
-            output = output + "[10" + self.part2_difficulty + "] " + get_formatted_question_html(self.part2_text, False, True, False, False) + "<br />"
-            output = output + "ANSWER: " + get_formatted_question_html(self.part2_answer, True, True, False, False) + "<br />"
-            output = output + "[10" + self.part3_difficulty + "] " + get_formatted_question_html(self.part3_text, False, True, False, False) + "<br />"
-            output = output + "ANSWER: " + get_formatted_question_html(self.part3_answer, True, True, False, False) + "<br />"
-        else:
-            output = output + "<p>" + get_formatted_question_html(self.part1_text, False, True, False, False) + "<br />"
-            output = output + "ANSWER: " + get_formatted_question_html(self.part1_answer, True, True, False, False) + "<br />"
-
+        output = output + "<p>" + get_formatted_question_html(self.leadin, False, True, False, False) + "<br />"
+        output = output + "[10" + self.part1_difficulty + "] " + get_formatted_question_html(self.part1_text, False, True, False, False) + "<br />"
+        output = output + "ANSWER: " + get_formatted_question_html(self.part1_answer, True, True, False, False) + "<br />"
+        output = output + "[10" + self.part2_difficulty + "] " + get_formatted_question_html(self.part2_text, False, True, False, False) + "<br />"
+        output = output + "ANSWER: " + get_formatted_question_html(self.part2_answer, True, True, False, False) + "<br />"
+        output = output + "[10" + self.part3_difficulty + "] " + get_formatted_question_html(self.part3_text, False, True, False, False) + "<br />"
+        output = output + "ANSWER: " + get_formatted_question_html(self.part3_answer, True, True, False, False) + "<br />"
         output = output + "Changed by <strong>" + label_html(self.changer) + "</strong> on <strong>" + str(self.change_date) + "</strong></p>"
         return output
 
     def __str__(self):
-        if (self.get_bonus_type() == ACF_STYLE_BONUS):
-            return '{0!s}...'.format(strip_markup(get_answer_no_formatting(self.leadin))[0:40])
-        else:
-            return '{0!s}...'.format(strip_markup(get_answer_no_formatting(self.part1_answer))[0:40])
-
-    def get_bonus_type(self):
-        return get_bonus_type_from_question_type(self.question_type)
+        return '{0!s}...'.format(strip_markup(get_answer_no_formatting(self.leadin))[0:40])
 
 class Tag(models.Model):
 

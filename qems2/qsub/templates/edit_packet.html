@@ -222,11 +222,7 @@ Plain text: it is read out or read off the page as it is written.
                     <td>{{ bonus.author|escape }}</td>
                     <td>
                         <a href="/edit_bonus/{{ bonus.id }}">
-                            {% if bonus.get_bonus_type == "ACF-style bonus" %}
-                                {{ bonus.leadin|safe|preview|question_html }}
-                            {% elif bonus.get_bonus_type == "VHSL bonus" %}
-                                {{ bonus.part1_text|safe|preview|question_html }}
-                            {% endif %}
+                            {{ bonus.leadin|safe|preview|question_html }}
                         </a>
                     </td>
                     <td><a href="/edit_bonus/{{ bonus.id }}">{{ bonus|bonus_answers }}</a></td>

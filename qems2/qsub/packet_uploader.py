@@ -13,7 +13,6 @@ from django.utils.html import escape
 
 ansregex = '(?i)a..?wers?:\s*'
 bpart_regex = '^\[\d+\]'
-vhsl_bpart_regex = '^\[V\d+\]'
 category_regex = '\{(.+)}'
 bonus_value_regex = '\[|\]|\(|\)'
 

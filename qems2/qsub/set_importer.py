@@ -24,7 +24,7 @@ from django_comments.models import Comment
 from qems2.qsub.models import (QuestionSet, Distribution, DistributionEntry,
                                SetWideDistributionEntry, Tossup, Bonus,
                                QuestionType, CommentReply, Writer, CategoryTag, QuestionHistory)
-from qems2.qsub.utils import (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS, VHSL_BONUS,
+from qems2.qsub.utils import (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS,
                               QUESTION_CREATE)
 from qems2.qsub import signals as qems_signals
 from qems2.qsub import distribution_lines
@@ -478,7 +478,6 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
 
     acf_tossup_type = QuestionType.objects.filter(question_type=ACF_STYLE_TOSSUP).first()
     acf_bonus_type = QuestionType.objects.filter(question_type=ACF_STYLE_BONUS).first()
-    vhsl_bonus_type = QuestionType.objects.filter(question_type=VHSL_BONUS).first()
 
     tossup_ct = ContentType.objects.get_for_model(Tossup)
     bonus_ct = ContentType.objects.get_for_model(Bonus)
@@ -570,25 +569,22 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
                 # Per-row savepoint (see tossup loop).
                 try:
                     with transaction.atomic():
-                        p2 = _cell(row, bmap, 'Bonus Part 2')
-                        p3 = _cell(row, bmap, 'Bonus Part 3')
-                        is_vhsl = not p2.strip() and not p3.strip()
                         bonus = Bonus(
                             question_set=qset,
                             leadin=_clamp(_cell(row, bmap, 'Bonus Leadin'), 500),
                             part1_text=_cell(row, bmap, 'Bonus Part 1'),
                             part1_answer=_cell(row, bmap, 'Bonus Answer 1'),
                             part1_difficulty=_difficulty(_cell(row, bmap, 'Part 1 Difficulty')),
-                            part2_text=p2,
+                            part2_text=_cell(row, bmap, 'Bonus Part 2'),
                             part2_answer=_cell(row, bmap, 'Bonus Answer 2'),
                             part2_difficulty=_difficulty(_cell(row, bmap, 'Part 2 Difficulty')),
-                            part3_text=p3,
+                            part3_text=_cell(row, bmap, 'Bonus Part 3'),
                             part3_answer=_cell(row, bmap, 'Bonus Answer 3'),
                             part3_difficulty=_difficulty(_cell(row, bmap, 'Part 3 Difficulty')),
                             category=category_lookup.get(_cell(row, bmap, 'Category').strip()),
                             author=resolve_author(_cell(row, bmap, 'Author')),
                             author_text=resolve_author.credit(_cell(row, bmap, 'Author')),
-                            question_type=vhsl_bonus_type if is_vhsl else acf_bonus_type,
+                            question_type=acf_bonus_type,
                             question_number=_to_int(_cell(row, bmap, 'Question Number')),
                             edited=_to_bool(_cell(row, bmap, 'Edited')),
                             proofread=bool(_cell(row, bmap, 'Proofreader').strip()),

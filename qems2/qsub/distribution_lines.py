@@ -219,7 +219,6 @@ def give_set_own_distribution(qset):
             name='{0} (distribution)'.format(qset.name)[:100],
             acf_tossup_per_period_count=dist.acf_tossup_per_period_count,
             acf_bonus_per_period_count=dist.acf_bonus_per_period_count,
-            vhsl_bonus_per_period_count=dist.vhsl_bonus_per_period_count,
             created_by=qset.owner, public=False, owner_set=qset)
         moved = {}
         for e in dist.distributionentry_set.all():
@@ -250,7 +249,6 @@ def copy_distribution_for(new_qset, source_dist):
         name='{0} (distribution)'.format(new_qset.name)[:100],
         acf_tossup_per_period_count=source_dist.acf_tossup_per_period_count,
         acf_bonus_per_period_count=source_dist.acf_bonus_per_period_count,
-        vhsl_bonus_per_period_count=source_dist.vhsl_bonus_per_period_count,
         created_by=new_qset.owner, public=False, owner_set=new_qset)
     for e in source_dist.distributionentry_set.all():
         DistributionEntry.objects.create(

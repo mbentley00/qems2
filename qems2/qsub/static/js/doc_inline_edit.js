@@ -20,6 +20,7 @@
     var payload = null;      // qkey -> {fields, revision, labels}
     var open = {};           // qkey -> state for an open editor
     var enabled = false;
+    var activeKey = null;    // the open question last worked in, for Ctrl+S
 
     function qkey(qtype, qid) { return qtype + '-' + qid; }
 
@@ -36,25 +37,76 @@
         $ta.trigger('change').trigger('input');
     }
 
-    // ---- field layout -----------------------------------------------------
+    // ---- a whole question in one box ---------------------------------------
 
-    // Which fields an editor sees, in reading order. Bonus parts are grouped
-    // so a part's text and its answer sit together the way they are read.
-    function fieldPlan(entry) {
-        if (entry.qtype === 'tossup') {
-            return [{name: 'tossup_text', label: 'Question', rows: 5},
-                    {name: 'tossup_answer', label: 'ANSWER', rows: 2}];
+    // A question is edited as one text, laid out as the edit page's unified
+    // editor lays it out: a tossup and its ANSWER: line, or a bonus's leadin
+    // and then [10e] / ANSWER: for each part.
+    function joinWhole(qtype, fields) {
+        return qtype === 'tossup' ? joinTossup(fields) : joinBonus(fields);
+    }
+
+    function splitWhole(qtype, text) {
+        return qtype === 'tossup' ? splitTossup(text) : splitBonus(text).fields;
+    }
+
+    function joinTossup(fields) {
+        return String(fields.tossup_text || '').trim() +
+            '\nANSWER: ' + String(fields.tossup_answer || '').trim();
+    }
+
+    // The last line that starts ANSWER: begins the answer. With no such line
+    // the answer is empty, which the save then reports.
+    function splitTossup(text) {
+        var lines = String(text || '').split('\n'), at = lines.length;
+        for (var i = lines.length - 1; i >= 0; i--) {
+            if (ANSWER_LINE.test(lines[i])) { at = i; break; }
         }
-        if (entry.bonus_type === 'vhsl') {
-            return [{name: 'part1_text', label: 'Question', rows: 4},
-                    {name: 'part1_answer', label: 'ANSWER', rows: 2}];
-        }
-        var plan = [{name: 'leadin', label: 'Leadin', rows: 2}];
+        var answer = lines.slice(at);
+        if (answer.length) { answer[0] = answer[0].match(ANSWER_LINE)[1]; }
+        return {tossup_text: lines.slice(0, at).join('\n').trim(),
+                tossup_answer: answer.join(' ').trim()};
+    }
+
+    var PART_LINE = /^\s*\[\d+\s*([emh]?)\]\s*(.*)/i;
+    var ANSWER_LINE = /^\s*ANSWER:\s*(.*)/i;
+
+    function joinBonus(fields) {
+        function get(name) { return String(fields[name] || '').trim(); }
+        var lines = get('leadin') ? [get('leadin')] : [];
         [1, 2, 3].forEach(function (n) {
-            plan.push({name: 'part' + n + '_text', label: 'Part ' + n, rows: 3});
-            plan.push({name: 'part' + n + '_answer', label: 'ANSWER ' + n, rows: 2});
+            lines.push('[10' + get('part' + n + '_difficulty') + '] ' + get('part' + n + '_text'));
+            lines.push('ANSWER: ' + get('part' + n + '_answer'));
         });
-        return plan;
+        return lines.join('\n');
+    }
+
+    function splitBonus(text) {
+        var leadin = [], parts = [], inAnswer = false;
+        String(text || '').split('\n').forEach(function (line) {
+            var part = line.match(PART_LINE), answer = line.match(ANSWER_LINE);
+            var last = parts[parts.length - 1];
+            if (part) {
+                parts.push({diff: part[1].toLowerCase(), text: [part[2]], answer: []});
+                inAnswer = false;
+            } else if (!last) {
+                leadin.push(line);
+            } else if (answer) {
+                last.answer.push(answer[1]);
+                inAnswer = true;
+            } else {
+                // A line under an answer still belongs to that answer.
+                (inAnswer ? last.answer : last.text).push(line);
+            }
+        });
+        var out = {leadin: leadin.join('\n').trim()};
+        [1, 2, 3].forEach(function (n) {
+            var p = parts[n - 1] || {diff: '', text: [], answer: []};
+            out['part' + n + '_text'] = p.text.join('\n').trim();
+            out['part' + n + '_answer'] = p.answer.join(' ').trim();
+            out['part' + n + '_difficulty'] = p.diff;
+        });
+        return {fields: out, parts: parts.length};
     }
 
     // ---- opening and closing ----------------------------------------------
@@ -67,34 +119,26 @@
 
         var $text = $q.find('.doc-qtext').first();
         var $editor = $('<div class="doc-edit-block"></div>');
-        var plan = fieldPlan(entry);
-        var fields = {};
-
-        plan.forEach(function (f) {
-            var $row = $('<div class="doc-edit-field"></div>').appendTo($editor);
-            $('<label class="doc-edit-label"></label>').text(f.label).appendTo($row);
-            // rich_editor keys its registry by the textarea's id, so every
-            // inline field needs one of its own.
-            var domId = 'doc-edit-' + key + '-' + f.name;
-            var $ta = $('<textarea class="doc-edit-input expanding"></textarea>')
-                .attr('id', domId)
-                .attr('rows', f.rows)
-                .attr('data-field', f.name)
-                .val(entry.fields[f.name] || '')
-                .appendTo($row);
-            fields[f.name] = $ta;
-            // The same rich editor the edit pages use, so formatting, paste
-            // conversion and pronunciation-guide tools behave identically.
-            if (window.QemsRichEditor && window.QemsRichEditor.enhanceField) {
-                // Line breaks allowed, as on the edit pages: reflowing a stored
-                // question is most of what this box is for.
-                window.QemsRichEditor.enhanceField($ta[0], {multiline: true});
-            }
-        });
+        var $row = $('<div class="doc-edit-field"></div>').appendTo($editor);
+        // rich_editor keys its registry by the textarea's id, so every
+        // question's box needs one of its own.
+        var $box = $('<textarea class="doc-edit-input expanding"></textarea>')
+            .attr('id', 'doc-edit-' + key)
+            .attr('rows', qtype === 'bonus' ? 10 : 6)
+            .val(joinWhole(qtype, entry.fields))
+            .appendTo($row);
+        // The same rich editor the edit pages use, so formatting, paste
+        // conversion and pronunciation-guide tools behave identically.
+        if (window.QemsRichEditor && window.QemsRichEditor.enhanceField) {
+            // Line breaks allowed, as on the edit pages: reflowing a stored
+            // question is most of what this box is for.
+            window.QemsRichEditor.enhanceField($box[0],
+                {multiline: true, wholeBonus: qtype === 'bonus', showsPower: qtype === 'tossup'});
+        }
 
         var $bar = $('<div class="doc-edit-bar"></div>').appendTo($editor);
         $('<span class="doc-edit-status"></span>').appendTo($bar);
-        $('<a href="#" class="button tiny doc-edit-commit">Commit</a>').appendTo($bar);
+        $('<a href="#" class="button tiny doc-edit-commit" title="Commit (Ctrl+S)">Commit</a>').appendTo($bar);
         $('<a href="#" class="button tiny secondary doc-edit-discard">Discard</a>').appendTo($bar);
         $('<a href="#" class="button tiny secondary doc-edit-close">Close</a>').appendTo($bar);
 
@@ -103,9 +147,12 @@
 
         open[key] = {
             $q: $q, $editor: $editor, $text: $text, qtype: qtype, qid: qid,
-            fields: fields, original: $.extend({}, entry.fields),
-            revision: entry.revision, conflict: null
+            $box: $box, original: $.extend({}, entry.fields),
+            revision: entry.revision, conflict: null, saving: false, note: null
         };
+        open[key].shown = shownValues(key);
+        activeKey = key;
+        $editor.on('focusin', function () { activeKey = key; });
         refreshDirty(key);
         // Typing happens in the contenteditable the rich editor puts on screen,
         // not in the textarea behind it — the textarea only catches up when
@@ -132,18 +179,43 @@
 
     // ---- dirty tracking ----------------------------------------------------
 
+    // The question's fields as the box on screen has them right now.
+    function shownValues(key) {
+        var st = open[key];
+        // The rich editor writes through to the textarea, but only on its
+        // own sync; ask for the current value the same way a form submit
+        // would see it.
+        var reg = window.QemsRichEditor && window.QemsRichEditor.get
+            ? window.QemsRichEditor.get(st.$box.attr('id')) : null;
+        if (reg && reg.syncDown) { reg.syncDown(); }
+        return splitWhole(st.qtype, st.$box.val());
+    }
+
+    // The same, except that a field nobody has touched keeps its stored value:
+    // a trip through the editor can tidy spacing, which is not an edit.
     function currentValues(key) {
-        var st = open[key], out = {};
-        $.each(st.fields, function (name, $ta) {
-            // The rich editor writes through to the textarea, but only on its
-            // own sync; ask for the current value the same way a form submit
-            // would see it.
-            var reg = window.QemsRichEditor && window.QemsRichEditor.get
-                ? window.QemsRichEditor.get($ta.attr('id')) : null;
-            if (reg && reg.syncDown) { reg.syncDown(); }
-            out[name] = $ta.val() || '';
+        var st = open[key], out = shownValues(key);
+        $.each(out, function (name, val) {
+            if (val === st.shown[name]) { out[name] = st.original[name] || ''; }
         });
         return out;
+    }
+
+    // Put `fields` in the box as the new unedited state.
+    function refill(key, fields) {
+        var st = open[key];
+        st.original = $.extend({}, fields);
+        setFieldValue(st.$box, joinWhole(st.qtype, fields));
+        st.shown = shownValues(key);
+    }
+
+    // The outcome of a commit. It stays up until the question is next changed,
+    // so letting go of Ctrl+S (a keyup) doesn't wipe it.
+    function setStatus(key, text) {
+        var st = open[key];
+        if (!st) { return; }
+        st.note = JSON.stringify(shownValues(key));
+        st.$editor.find('.doc-edit-status').text(text);
     }
 
     function isDirty(key) {
@@ -162,7 +234,8 @@
         var dirty = isDirty(key);
         st.$q.toggleClass('doc-edit-dirty', dirty);
         st.$editor.find('.doc-edit-commit, .doc-edit-discard').toggleClass('disabled', !dirty);
-        if (!st.conflict) {
+        if (st.note && st.note !== JSON.stringify(shownValues(key))) { st.note = null; }
+        if (!st.conflict && !st.note) {
             st.$editor.find('.doc-edit-status')
                 .text(dirty ? 'Uncommitted changes' : 'No changes')
                 .toggleClass('doc-edit-status-dirty', dirty);
@@ -184,6 +257,7 @@
         var st = open[key];
         if (!st) { return; }
         st.conflict = info;
+        st.note = null;
         st.$q.addClass('doc-edit-conflict');
         st.$editor.find('.doc-edit-conflict-box').remove();
         var who = info.changed_by ? ' by ' + info.changed_by : '';
@@ -213,11 +287,9 @@
     function takeTheirs(key, entry) {
         var st = open[key];
         if (!st) { return; }
-        st.original = $.extend({}, entry.fields);
+        refill(key, entry.fields);
         st.revision = entry.revision;
-        $.each(st.fields, function (name, $ta) {
-            setFieldValue($ta, entry.fields[name] || '');
-        });
+        st.note = null;
         if (payload[key]) { payload[key].fields = $.extend({}, entry.fields); payload[key].revision = entry.revision; }
         clearConflict(key);
     }
@@ -226,22 +298,33 @@
 
     function commit(key, force) {
         var st = open[key];
-        if (!st || (!isDirty(key) && !force)) { return; }
+        if (!st || st.saving || (!isDirty(key) && !force)) { return; }
+        if (st.qtype === 'bonus') {
+            var count = splitBonus(st.$box.val()).parts;
+            if (count !== 3) {
+                setStatus(key, 'A bonus needs three [10] parts; this has ' + count + '.');
+                return;
+            }
+        }
+        var sent = shownValues(key);
         var data = currentValues(key);
         data.question_type = st.qtype;
         data.question_id = st.qid;
         data.baseline = st.revision;
         if (force) { data.force = '1'; }
-        st.$editor.find('.doc-edit-status').text('Saving…');
+        st.saving = true;
+        setStatus(key, 'Saving…');
         $.post('/inline_save_question/', data, function (resp) {
             if (typeof resp === 'string') { try { resp = JSON.parse(resp); } catch (e) {} }
+            st.saving = false;
             if (!resp || !resp.ok) {
-                st.$editor.find('.doc-edit-status').text((resp && resp.error) || 'Could not save.');
+                setStatus(key, (resp && resp.error) || 'Could not save.');
                 return;
             }
-            applySaved(key, resp);
+            applySaved(key, resp, sent);
         }).fail(function (xhr) {
             var resp = null;
+            st.saving = false;
             try { resp = JSON.parse(xhr.responseText); } catch (e) {}
             if (xhr.status === 409 && resp) {
                 showConflict(key, resp);
@@ -251,23 +334,30 @@
                 }
                 return;
             }
-            st.$editor.find('.doc-edit-status').text((resp && resp.error) || 'Could not save.');
+            setStatus(key, (resp && resp.error) || 'Could not save.');
         });
     }
 
     // A committed question: the document text becomes what was just saved, and
     // the meta row's length / changed / edited chips catch up, so the page
     // does not have to be reloaded to tell the truth.
-    function applySaved(key, resp) {
+    function applySaved(key, resp, sent) {
         var st = open[key];
         if (!st) { return; }
         st.$text.html(resp.html);
+        // Against what was sent, not what is on screen: anything typed while
+        // the save was in flight is still uncommitted.
         st.original = $.extend({}, resp.fields);
+        st.shown = sent;
+        st.note = null;
         st.revision = resp.revision;
         if (payload[key]) { payload[key].fields = $.extend({}, resp.fields); payload[key].revision = resp.revision; }
         clearConflict(key);
         refreshDirty(key);
-        st.$editor.find('.doc-edit-status').text('Committed').removeClass('doc-edit-status-dirty');
+        if (!isDirty(key)) {
+            setStatus(key, 'Committed');
+            st.$editor.find('.doc-edit-status').removeClass('doc-edit-status-dirty');
+        }
 
         var $meta = st.$q.find('.doc-meta');
         if (resp.length != null) {
@@ -349,15 +439,26 @@
             if ($(this).hasClass('disabled')) { return; }
             var key = keyOf(this), st = open[key];
             if (!st || !window.confirm('Discard your uncommitted changes to this question?')) { return; }
-            $.each(st.fields, function (name, $ta) {
-                setFieldValue($ta, st.original[name] || '');
-            });
+            refill(key, st.original);
+            st.note = null;
             clearConflict(key);
             refreshDirty(key);
         });
         $(document).on('click', '.doc-edit-close', function (e) {
             e.preventDefault();
             closeQuestion(keyOf(this), false);
+        });
+
+        // Ctrl+S commits the question being worked in. Typing in some other
+        // box (a comment, say) is not working in a question.
+        $(document).on('keydown', function (e) {
+            if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey ||
+                String(e.key).toLowerCase() !== 's') { return; }
+            if (!activeKey || !open[activeKey]) { return; }
+            var $box = $(document.activeElement).filter('input, textarea, select, [contenteditable="true"]');
+            if ($box.length && !$box.closest('.doc-edit-block').length) { return; }
+            e.preventDefault();
+            if (!e.originalEvent.repeat) { commit(activeKey, false); }
         });
 
         function keyOf(el) {

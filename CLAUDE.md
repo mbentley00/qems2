@@ -37,8 +37,8 @@ Single Django app (`qems2.qsub`) with all logic:
 - **`qems2/qsub/views.py`** — All views (~4300 lines, 65+ view functions). Function-based views, no class-based views. Handles both page rendering and AJAX/JSON endpoints.
 - **`qems2/urls.py`** — All URL routing (~89 patterns using `re_path`). JSON API endpoints prefixed with comments.
 - **`qems2/qsub/forms.py`** — Django forms for registration, question sets, roles, writer settings.
-- **`qems2/qsub/model_utils.py`** — Database utilities, question type conversion (tossup↔bonus, ACF↔VHSL).
-- **`qems2/qsub/utils.py`** — HTML sanitization, character counting, smart quote conversion. Defines question type constants (`ACF_STYLE_TOSSUP`, `ACF_STYLE_BONUS`, `VHSL_BONUS`).
+- **`qems2/qsub/model_utils.py`** — Database utilities, question type conversion (tossup↔bonus).
+- **`qems2/qsub/utils.py`** — HTML sanitization, character counting, smart quote conversion. Defines question type constants (`ACF_STYLE_TOSSUP`, `ACF_STYLE_BONUS`).
 - **`qems2/qsub/packet_parser.py`** — Parses uploaded plain-text question files into Tossup/Bonus objects.
 - **`qems2/qsub/packetizer.py`** — PDF/packet generation and export logic.
 - **`qems2/qsub/signals.py`** — Post-save signal handlers for model updates.
@@ -48,7 +48,7 @@ Single Django app (`qems2.qsub`) with all logic:
 
 **Roles hierarchy:** Owner > Editor > Writer. Owners create question sets and assign editors/writers. Editors can edit/lock any question. Writers can only edit their own unlocked questions.
 
-**Question types:** Three `QuestionType` records: "ACF-style tossup", "ACF-style bonus", "VHSL bonus". Questions can be converted between types via `model_utils.py`.
+**Question types:** Two `QuestionType` records: "ACF-style tossup", "ACF-style bonus". Questions can be converted between types via `model_utils.py`.
 
 **Distribution system:** Distributions define per-packet category quotas (min/max tossups/bonuses). `CategoryEntry` → `CategoryEntryForDistribution` → `PeriodWideEntry` → `PeriodWideCategoryEntry` tracks fulfillment at set and packet levels.
 

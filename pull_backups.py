@@ -128,7 +128,7 @@ def main():
         len(local), total / 1048576.0, local[-1] if local else 'none'))
     # A backup nobody has restored is a hope, not a backup:
     print('  restore: createdb, then manage.py migrate, then '
-          'manage.py loaddata <file> (these are gzipped dumpdata fixtures)')
+          'manage.py loaddata --ignorenonexistent <file> (these are gzipped dumpdata fixtures)')
 
 
 if __name__ == '__main__':

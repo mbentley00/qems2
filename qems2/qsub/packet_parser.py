@@ -21,7 +21,6 @@ def escape_question_text(s):
 
 ansregex = r'(?i)a..?wers?:\s*'
 bpart_regex = r'^\[\d+[emh]?\]'
-vhsl_bpart_regex = r'^\[V\d+\]'
 category_regex = r'\{(.+)}'
 bonus_value_regex = r'\[|\]|\(|\)'
 difficulty_regex = r'\[(\d+)([emh]?)\]'
@@ -39,10 +38,6 @@ def is_bpart(line):
     
     return re.search(bpart_regex, line) is not None
     
-def is_vhsl_bpart(line):
-    
-    return re.search(vhsl_bpart_regex, line) is not None
-
 def is_category(line):
     
     return re.search(category_regex, line) is not None
@@ -106,7 +101,7 @@ def outline(data):
     whole point of counting as you type.
 
     The rules are the parser's own: an ANSWER line closes a tossup, a ``[10]``
-    (or ``[V10]``) marker means the block is a bonus, and a bonus runs until a
+    marker means the block is a bonus, and a bonus runs until a
     line arrives that is neither a part nor an answer.
     """
     questions = []
@@ -121,7 +116,7 @@ def outline(data):
             continue
 
         if pending is None:
-            if is_bpart(line) or is_vhsl_bpart(line):
+            if is_bpart(line):
                 # A part with no leadin above it: still a bonus, just headless.
                 pending = {'kind': 'bonus', 'text': [strip_bonus_part_marker(line)],
                            'answer': '', 'complete': False}
@@ -135,7 +130,7 @@ def outline(data):
                 pending = start(line)
             continue
 
-        if is_bpart(line) or is_vhsl_bpart(line):
+        if is_bpart(line):
             pending['kind'] = 'bonus'
             pending['complete'] = False
             pending['text'].append(strip_bonus_part_marker(line))
@@ -172,7 +167,7 @@ def outline(data):
 
 INCOMPLETE_PART = 'INCOMPLETE'
 INCOMPLETE_ANSWER = '_INCOMPLETE_'
-_bpart_marker = re.compile(r'^\s*(\[V?\d+[emh]?\])\s*$')
+_bpart_marker = re.compile(r'^\s*(\[\d+[emh]?\])\s*$')
 _blank_answer = re.compile(r'^(\s*a..?wers?:)\s*((?:\{[^}]*\}\s*)?)$', re.IGNORECASE)
 
 
@@ -189,7 +184,7 @@ def fill_incomplete_bonus_parts(lines):
         if part:
             line = part.group(1) + ' ' + INCOMPLETE_PART
             in_part = True
-        elif is_bpart(line.strip()) or is_vhsl_bpart(line.strip()):
+        elif is_bpart(line.strip()):
             in_part = True
         elif is_answer(line):
             blank = _blank_answer.match(line)
@@ -202,9 +197,8 @@ def fill_incomplete_bonus_parts(lines):
 
 
 def strip_bonus_part_marker(line):
-    """A bonus part line without its ``[10]`` / ``[V10]`` marker."""
+    """A bonus part line without its ``[10]`` marker."""
     line = re.sub(bpart_regex, '', line)
-    line = re.sub(vhsl_bpart_regex, '', line)
     return line.strip()
 
 
@@ -234,12 +228,6 @@ def find_category(category_text, question_set, category_lookup=None):
     return None
 
 
-def _unanswered_vhsl_bonus(lines, number):
-    text = ' '.join(strip_bonus_part_marker(line) for line in lines).strip()
-    return InvalidBonus('answers', text, number,
-                        reason='This bonus part has no ANSWER line under it.')
-
-
 def parse_packet_data(data, question_set, category_lookup=None):
     """Questions from lines of text: (tossups, bonuses, tossup_errors,
     bonus_errors).
@@ -258,7 +246,6 @@ def parse_packet_data(data, question_set, category_lookup=None):
 
     tossup_flag = False
     bonus_flag = False
-    vhsl_bonus_flag = False
     
     question_stack = []
 
@@ -274,7 +261,7 @@ def parse_packet_data(data, question_set, category_lookup=None):
         # push current line onto the stack
         question_stack.append(this_line)
 
-        if not tossup_flag and not bonus_flag and not vhsl_bonus_flag:
+        if not tossup_flag and not bonus_flag:
             if is_answer(this_line):
                 # if no flags have been set, and we encounter an ANSWER: then we
                 # know that this is a tossup
@@ -283,13 +270,9 @@ def parse_packet_data(data, question_set, category_lookup=None):
                 # if no flags have been set and we encounter a [10] then we
                 # know that this is a bonus
                 bonus_flag = True
-            elif is_vhsl_bpart(this_line):
-                # if not flags have been set and we encounter a [V10] then we
-                # know that this is a VHSL bonus
-                vhsl_bonus_flag = True
 
         # print this_line
-        # print tossup_flag, bonus_flag, vhsl_bonus_flag
+        # print tossup_flag, bonus_flag
 
         # The ANSWER line closes a tossup: it is what set the flag on this same
         # pass, so the stack now holds the whole question. Everything above the
@@ -332,13 +315,11 @@ def parse_packet_data(data, question_set, category_lookup=None):
         # answer yet is that part carrying on, not a new question -- reading it
         # as one broke the bonus in half and lost the rest of the part.
         # On the last line of the box there is no next question to start, so a
-        # plain line there stays with the bonus -- except a [V10] part, which
-        # is always a question of its own.
+        # plain line there stays with the bonus.
         elif bonus_flag and ((not is_answer(this_line) and not is_bpart(this_line)
                               and prev_line_was_answer) or i == len(data) - 1):
 
-            starts_next = i < len(data) - 1 or (
-                prev_line_was_answer and is_vhsl_bpart(this_line))
+            starts_next = i < len(data) - 1
 
             # If there are still lines to read, the top of the stack represents the first line
             # in the next question.  Otherwise, it's the last part of the bonus and we don't
@@ -430,48 +411,8 @@ def parse_packet_data(data, question_set, category_lookup=None):
                 # print ex
                 bonus_errors.append(ex)
             bonus_flag = False
-            # The line that ended this bonus may itself be a [V10] part.
-            vhsl_bonus_flag = starts_next and is_vhsl_bpart(this_line)
-
-        # special case for vhsl bonuses
-        # There isn't a great way to tell VHSL bonuses from other bonuses, so need to require a special
-        # bonus part flag of [V10] rahter than just [10]
-        elif vhsl_bonus_flag and is_vhsl_bpart(this_line) and any(
-                is_vhsl_bpart(line) for line in question_stack[:-1]):
-            # A second part before the first was answered: the first one is
-            # incomplete, and must not take this one's answer.
-            bonus_errors.append(_unanswered_vhsl_bonus(
-                question_stack[:-1], len(bonuses) + len(bonus_errors) + 1))
-            question_stack[:] = [this_line]
-
-        elif vhsl_bonus_flag and is_answer(this_line):
-            answer = question_stack.pop()
-            # Everything above the answer is the question, kept line for line;
-            # leaving any of it on the stack put it into the next question.
-            question = '\n'.join(re.sub(vhsl_bpart_regex, '', line).strip()
-                                 for line in question_stack).strip()
-            del question_stack[:]
-            answer = re.sub(ansregex, '', answer).strip()
-            category = get_category(answer)
-            answer = remove_category(answer)
-            
-            bonus = None
-            try:
-                bonus = create_bonus('', [question], [answer], [], question_type_text=VHSL_BONUS, category_text=category, question_set=question_set, category_lookup=category_lookup)
-                if category_lookup is None:
-                    validate_bonus_category(bonus, category)
-                bonus.is_valid()
-                bonuses.append(bonus)
-            except InvalidBonus as ex:
-                # print ex
-                bonus_errors.append(ex)
-            vhsl_bonus_flag = False
 
         prev_line_was_answer = is_answer(this_line)
-
-    if vhsl_bonus_flag and question_stack:
-        bonus_errors.append(_unanswered_vhsl_bonus(
-            question_stack, len(bonuses) + len(bonus_errors) + 1))
 
     return tossups, bonuses, tossup_errors, bonus_errors
 
@@ -508,7 +449,7 @@ def create_bonus(leadin='', parts=[], answers=[], values=[], question_type_text=
         sanitizedParts.append(escape_question_text(part))
     parts = sanitizedParts
 
-    # For VHSL bonuses, make sure that we have enough data to pass into the bonus form
+    # An incomplete bonus still needs three of everything to pass into the form
     while (len(parts) < 3):
         parts.append('')
 

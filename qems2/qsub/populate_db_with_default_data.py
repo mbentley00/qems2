@@ -102,9 +102,6 @@ acf_style_tossup.save()
 acf_style_bonus = QuestionType(question_type=ACF_STYLE_BONUS)
 acf_style_bonus.save()
 
-vhsl_bonus = QuestionType(question_type=VHSL_BONUS)
-vhsl_bonus.save()
-
 print("creating users")
 
 #user = User.objects.get(username=username)
@@ -164,14 +161,6 @@ bonus = Bonus(
                     part3_answer="_answer 3_",
                     author=writer,
                     question_type=acf_style_bonus)
-bonus.save_question(QUESTION_CREATE, writer)
-
-bonus = Bonus(
-                    question_set=qset,
-                    part1_text="~Part 1~ for VHSL bonus.",
-                    part1_answer="_vhsl answer 1_",
-                    author=writer,
-                    question_type=vhsl_bonus)
 bonus.save_question(QUESTION_CREATE, writer)
 
 print("Done")

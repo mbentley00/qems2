@@ -39,7 +39,7 @@ class PacketsViewTests(TestCase):
         self.otherWriter = Writer.objects.get(user=self.otherWriterUser.id)
         self.otherWriter.save()
 
-        self.dist = Distribution.objects.create(name="Test Distribution", acf_tossup_per_period_count=20, acf_bonus_per_period_count=20, vhsl_bonus_per_period_count=20)
+        self.dist = Distribution.objects.create(name="Test Distribution", acf_tossup_per_period_count=20, acf_bonus_per_period_count=20)
         self.dist.save()
 
         self.euroHistory = DistributionEntry(category="History", subcategory="European", distribution=self.dist)

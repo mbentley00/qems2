@@ -42,7 +42,6 @@ DOUBLE_QUOTE_MAP = {
 # Constants for question types
 ACF_STYLE_TOSSUP = 'ACF-style tossup'
 ACF_STYLE_BONUS = 'ACF-style bonus'
-VHSL_BONUS = 'VHSL bonus'
 
 # Overflow packet: holds questions that don't fit the regular packets during
 # packetization, and is the default packet for new questions in a packetized set
@@ -63,14 +62,10 @@ SUB_SUB_CATEGORY = "Subsubcategory"
 
 # Constants for Packet types
 ACF_PACKET = "ACF Packet"
-VHSL_PACKET = "VHSL Packet"
 
 # Constants for PeriodWideEntry types
 ACF_REGULAR_PERIOD = "ACF Regular Period"
 ACF_TIEBREAKER_PERIOD = "ACF Tiebreaker Period"
-VHSL_TOSSUP_PERIOD = "VHSL Tossup Period"
-VHSL_BONUS_PERIOD = "VHSL Bonus Period"
-VHSL_TIEBREAKER_PERIOD = "VHSL Tiebreaker Period"
 
 def remove_new_lines(line):
     return line.replace("\n", "").replace("\r", "")
@@ -1224,17 +1219,6 @@ def search_text(line, remove_unicode=True):
     if remove_unicode:
         t = strip_unicode(t)
     return re.sub(r'\s+', ' ', t).strip()
-
-def get_bonus_type_from_question_type(question_type):
-    if (question_type is None or str(question_type) == ''):
-        # print "bonus type none"
-        return ACF_STYLE_BONUS
-    elif (str(question_type) == VHSL_BONUS):
-        # print "vhsl"
-        return VHSL_BONUS
-    else:
-        # print "acf"
-        return ACF_STYLE_BONUS
 
 def get_tossup_type_from_question_type(question_type):
     if (question_type is None or str(question_type) == ''):
