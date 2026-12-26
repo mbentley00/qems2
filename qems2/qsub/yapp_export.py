@@ -230,6 +230,16 @@ def _metadata(question, tags=None):
     return head
 
 
+def _with_id(node, question):
+    """The question's id here, as ``qemsId``: what the playtest site sends
+    results, comments and links back by. Not a YAPP field; a reader that
+    doesn't know it passes over it, as YAPP readers do."""
+    qid = getattr(question, 'id', None)
+    if qid:
+        node['qemsId'] = qid
+    return node
+
+
 def _anchored(node, fields):
     """Attach an ``anchored`` object to a YAPP2 question node.
 
@@ -312,6 +322,7 @@ def tossup_to_yapp(tossup, number, version=1, tags=None):
         'answer': qems_to_yapp_html(answer),
         'metadata': _metadata(tossup, tags),
     }
+    _with_id(node, tossup)
     if version < 2:
         return node
     if tags:
@@ -348,6 +359,7 @@ def bonus_to_yapp(bonus, number, version=1, tags=None):
         'values': values,
         'metadata': _metadata(bonus, tags),
     }
+    _with_id(node, bonus)
     # Only emit difficultyModifiers when at least one part carries one (YAPP
     # makes the field optional).
     if any(d for d in diffs):

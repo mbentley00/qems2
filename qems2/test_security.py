@@ -149,6 +149,24 @@ class CrossSetTests(SecurityBase):
         self._as(self.owner)
         self.assertNotContains(self.client.get('/edit_tossup/{0}/'.format(self.tu.id)), 'javascript:alert(1)')
 
+    def test_a_question_links_to_everywhere_it_was_played(self):
+        def send(**item):
+            item = dict({'qid': self.tu.id, 'qtype': 'tossup'}, **item)
+            return self._api('threads', {'threads': [item]}, self.qset).json()['results'][0]['status']
+        cliff = 'https://cliff.example/sessions/s?q=1'
+        self.assertEqual(send(external_id='w', url='https://discord.com/channels/1/2', title="Writers' thread: x"), 'recorded')
+        self.assertEqual(send(external_id='p', url='https://discord.com/channels/1/3', title='Public: x'), 'recorded')
+        self.assertEqual(send(external_id='c', url=cliff, title='Cliff session: Packet 5'), 'recorded')
+        # Said again, it's the same link; renamed, it's that link renamed.
+        self.assertEqual(send(external_id='p', url='https://discord.com/channels/1/3', title='Public: x'), 'duplicate')
+        self.assertEqual(send(external_id='p', url='https://discord.com/channels/1/3', title='Public thread: x'), 'updated')
+        self.assertEqual(send(external_id='p', url='javascript:alert(1)', title=''), 'duplicate')
+        self.assertEqual(DiscordThread.objects.count(), 3)
+        self._as(self.owner)
+        page = self.client.get('/edit_tossup/{0}/'.format(self.tu.id))
+        for want in (cliff, 'channels/1/2', 'channels/1/3', 'Public thread: x', 'Cliff session: Packet 5'):
+            self.assertContains(page, want)
+
     def test_outsiders_learn_nothing_of_a_private_set(self):
         self._as(self.writer)
         for url in ('/categories/{0}/{1}/'.format(self.other.id, self.other_entry.id),

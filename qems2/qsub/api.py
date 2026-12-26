@@ -479,8 +479,9 @@ def api_threads(request):
     (not inside a comment). Body: {"threads": [{external_id, answer, url, title,
     qtype?}, ...]}. `answer` is matched like comments; optional `qtype`
     ('tossup'|'bonus') disambiguates; optional `qid` matches directly by QEMS
-    id. Idempotent per `external_id`; without one,
-    deduped per (question, url)."""
+    id. The address can be a session on the playtest site as well as a Discord
+    thread. Idempotent per `external_id`, a changed url or title replacing the
+    old one ('updated'); without one, deduped per (question, url)."""
     threads, err = _load_events(request, 'threads')
     if err:
         return err
@@ -489,8 +490,8 @@ def api_threads(request):
     b_idx, b_ids = _bonus_index(qset)
 
     eids = [t.get('external_id') for t in threads if isinstance(t, dict) and t.get('external_id')]
-    seen = set(DiscordThread.objects.filter(question_set=qset, external_id__in=eids)
-               .values_list('external_id', flat=True)) if eids else set()
+    seen = {th.external_id: th for th in DiscordThread.objects.filter(
+        question_set=qset, external_id__in=eids)} if eids else {}
 
     results = []
     for t in threads:
@@ -498,10 +499,19 @@ def api_threads(request):
             results.append({'external_id': '', 'status': 'error', 'error': 'not an object'})
             continue
         eid = (t.get('external_id') or '').strip()
-        if eid and eid in seen:
-            results.append({'external_id': eid, 'status': 'duplicate'})
-            continue
         url = (t.get('url') or '').strip()
+        if eid and eid in seen:
+            link = seen[eid]
+            title = (t.get('title') or '')[:300] or link.title
+            if not http_url(url) or len(url) > 500:
+                url = link.url
+            status = 'duplicate'
+            if (url, title) != (link.url, link.title):
+                link.url, link.title = url, title
+                link.save(update_fields=['url', 'title'])
+                status = 'updated'
+            results.append({'external_id': eid, 'status': status})
+            continue
         if not url:
             results.append({'external_id': eid, 'status': 'error', 'error': 'empty url'})
             continue
@@ -518,10 +528,9 @@ def api_threads(request):
         tossup_id = qid if qtype == 'tossup' else None
         bonus_id = qid if qtype == 'bonus' else None
         if eid:
-            DiscordThread.objects.create(
+            seen[eid] = DiscordThread.objects.create(
                 question_set=qset, tossup_id=tossup_id, bonus_id=bonus_id,
                 url=url, title=title, external_id=eid)
-            seen.add(eid)
             results.append({'external_id': eid, 'status': 'recorded', 'qtype': qtype})
         else:
             _, created = DiscordThread.objects.get_or_create(

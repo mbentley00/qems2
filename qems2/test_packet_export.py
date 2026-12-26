@@ -77,6 +77,14 @@ class PacketExportTests(TestCase):
             inside = zipfile.ZipFile(io.BytesIO(whole.content)).read('Packet 2.json')
             self.assertEqual(json.loads(self.get(fmt).content), json.loads(inside))
 
+    def test_yapp_says_which_question_each_is(self):
+        for fmt in ('yapp-json', 'yapp2-json'):
+            data = json.loads(self.get(fmt).content)
+            self.assertEqual([t['qemsId'] for t in data['tossups']],
+                             list(Tossup.objects.filter(packet=self.packets[1]).order_by('question_number')
+                                  .values_list('id', flat=True)))
+            self.assertTrue(all(b['qemsId'] for b in data['bonuses']))
+
     def test_credits_and_the_packets_own_note(self):
         for fmt in ('docx', 'pdf'):
             first, second = self.text(fmt, packet=self.packets[0]), self.text(fmt)
