@@ -182,6 +182,7 @@ $(function () {
                 // Gone: straight back to the set, which says so. Only a
                 // refusal stays here to be read.
                 if (/success/.test(json_response['message_class'] || '')) {
+                    $(document).trigger('question-deleted');
                     window.location.replace('/edit_question_set/' + qset_id + '/?deleted=tossup');
                     return;
                 }
@@ -207,6 +208,7 @@ $(function () {
                 // Gone: straight back to the set, which says so. Only a
                 // refusal stays here to be read.
                 if (/success/.test(json_response['message_class'] || '')) {
+                    $(document).trigger('question-deleted');
                     window.location.replace('/edit_question_set/' + qset_id + '/?deleted=bonus');
                     return;
                 }

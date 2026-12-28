@@ -100,13 +100,13 @@ the same thing.</p>
         <div class="mv-field">
             {% if category_match %}
             <p class="mv-note mv-ok">{{ dest_qset.name }} has the same category,
-                <strong>{{ category_match }}</strong>, and it is selected below.</p>
+                <strong>{{ category_match }}</strong><span id="mv-match-selected">, and it is selected below</span>.</p>
             {% elif question.category %}
             <p class="mv-note mv-warn">{{ dest_qset.name }} has no
                 <strong>{{ question.category }}</strong>. Pick where this belongs, or
                 leave it uncategorized and set it later.</p>
             {% endif %}
-            <select name="category">
+            <select name="category" id="mv-category">
                 <option value="">Uncategorized</option>
                 {% for entry in dest_categories %}
                 <option value="{{ entry.id }}"{% if entry.id == selected_category_id %} selected{% endif %}>{{ entry }}</option>
@@ -134,7 +134,7 @@ the same thing.</p>
     <div class="mv-row">
         <div class="mv-label">Category tags
             <small>Tags with a match in {{ dest_qset.name }} carry over. The rest are dropped.</small></div>
-        <div class="mv-field">
+        <div class="mv-field" id="mv-tag-field" data-category="{{ selected_category_id|default_if_none:'' }}">
             {% if dropped_tags %}
             <p class="mv-note mv-warn">Not in {{ dest_qset.name }}:
                 {% for t in dropped_tags %}<span class="mv-tag mv-tag-gone">{{ t.name }}</span>{% endfor %}
@@ -145,7 +145,7 @@ the same thing.</p>
                 {% for t in dest_tags %}
                 <label class="mv-tag-pick"><input type="checkbox" name="tags" value="{{ t.tag.id }}"{% if t.checked %} checked{% endif %}>
                     {% if t.tag.group_name %}<span class="mv-tag-group">{{ t.tag.group_name }}:</span> {% endif %}{{ t.tag.name }}{% if t.carried %} <span class="mv-carried">carried over</span>{% endif %}
-                    <span class="mv-need mv-need-{{ t.stat.state }}" title="{{ t.tag.quota_summary }}">{{ t.stat.text }}{% if t.stat.note %} &middot; {{ t.stat.note }}{% endif %}</span></label>
+                    <span class="mv-need mv-need-{{ t.stat.state }}"{% if t.tag.has_quota %} title="Wants {{ t.tag.quota_summary }}"{% endif %}>{{ t.stat.text }}</span></label>
                 {% endfor %}
             </div>
             {% else %}
@@ -170,6 +170,63 @@ the same thing.</p>
     </div>
 </form>
 
+<script>
+// The tags on offer depend on the category, so a new category fetches its own.
+// The request is this form without "confirm", which only ever draws the page.
+$(function () {
+    var $category = $('#mv-category');
+    var $field = $('#mv-tag-field');
+    var $form = $category.closest('form');
+    var $submit = $form.find('input[type="submit"]');
+    var matched = $field.attr('data-category');
+    var picked = {};      // tag id -> ticked, for the ones changed by hand
+    var seq = 0;
+
+    $field.on('change', 'input[name="tags"]', function () { picked[this.value] = this.checked; });
+
+    function loadTags() {
+        var category = $category.val();
+        var mine = ++seq;
+        $('#mv-match-selected').toggle(category === matched);
+        // A tick from the old category's list would be dropped by the move.
+        $submit.prop('disabled', true);
+        $field.css('opacity', 0.5);
+        $.ajax({
+            url: window.location.href, method: 'POST', dataType: 'html',
+            data: {
+                csrfmiddlewaretoken: $form.find('input[name="csrfmiddlewaretoken"]').val(),
+                move_sets: $form.find('input[name="move_sets"]').val(),
+                category: category,
+                tags_only: 1
+            }
+        }).done(function (page) {
+            if (mine !== seq) { return; }
+            var fresh = new DOMParser().parseFromString(page, 'text/html').getElementById('mv-tag-field');
+            if (!fresh) { failed(); return; }
+            $field.html(fresh.innerHTML).attr('data-category', category);
+            $field.find('input[name="tags"]').each(function () {
+                if (this.value in picked) { this.checked = picked[this.value]; }
+            });
+        }).fail(function () {
+            if (mine === seq) { failed(); }
+        }).always(function () {
+            if (mine !== seq) { return; }
+            $submit.prop('disabled', false);
+            $field.css('opacity', '');
+        });
+    }
+    function failed() {
+        $field.html('<p class="mv-note mv-warn">Couldn\'t load the tags for this category. Pick it again to retry.</p>');
+    }
+
+    $category.on('change', loadTags);
+    // A browser going back or reloading can put an earlier choice back.
+    $(window).on('pageshow', function () {
+        if ($category.val() !== $field.attr('data-category')) { loadTags(); }
+    });
+});
+</script>
+
 <style>
 .mv-question { background: var(--qx-card, #fff); }
 /* The answer, stated before the question rather than found inside it. */
@@ -190,8 +247,8 @@ the same thing.</p>
 .mv-note { font-size: 0.86rem; margin: 0 0 6px; }
 .mv-ok { color: #1b5e20; }
 .mv-warn { color: #a94442; }
-.mv-tags { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.mv-tag-pick { font-weight: 400; margin: 0; display: inline-flex; align-items: baseline; gap: 5px; }
+.mv-tags { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr)); gap: 6px 16px; }
+.mv-tag-pick { font-weight: 400; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; }
 .mv-tag-group { color: var(--qx-muted, #8a8f9c); }
 .mv-carried { color: #1b5e20; font-size: 0.78rem; }
 .mv-tag { display: inline-block; border-radius: 9px; padding: 0 7px; margin: 0 3px 2px 0;

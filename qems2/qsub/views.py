@@ -6547,33 +6547,43 @@ def _move_repeat_matches(question, qtype, dest_qset):
 
 def _move_tag_need(tag, qtype):
     """How a destination tag stands for a question of this type arriving:
-    its count against its quota, and whether it still wants more.
+    whether it still wants more, and how many, in words.
+
+    Never as "3/2": in quizbowl that reads as three tossups and two bonuses.
 
     The type's own quota and the "any type" one both count this question, so
-    the one with more left to fill is the one shown. Full means a ceiling is
-    already reached, so this question would push the tag over it.
+    the one with more left to fill leads. Full means a ceiling is already
+    reached, so this question would push the tag over it.
     """
+    def count(n, one, many):
+        return '{0} {1}'.format(n, one if n == 1 else many)
     p = tag.progress()
     if qtype == 'tossup':
-        done, req, cap, noun = p['tu_done'], tag.num_tossups, tag.max_tossups, 'TU'
+        done, req, cap, noun = p['tu_done'], tag.num_tossups, tag.max_tossups, ('tossup', 'tossups')
     else:
-        done, req, cap, noun = p['bs_done'], tag.num_bonuses, tag.max_bonuses, 'B'
+        done, req, cap, noun = p['bs_done'], tag.num_bonuses, tag.max_bonuses, ('bonus', 'bonuses')
     q_done, q_req, q_cap = p['q_done'], tag.num_questions, tag.max_questions
-    need = max(req - done, q_req - q_done, 0)
-    full = (cap is not None and done >= cap) or (q_cap is not None and q_done >= q_cap)
-    if req or not q_req:
-        text = '{0}/{1} {2}'.format(done, req, noun) if req else '{0} {1}'.format(done, noun)
-    else:
-        text = '{0}/{1} any'.format(q_done, q_req)
-    if full:
-        state, note = 'full', 'full'
+    need, q_need = max(req - done, 0), max(q_req - q_done, 0)
+    type_full = cap is not None and done >= cap
+    full = type_full or (q_cap is not None and q_done >= q_cap)
+    # The count that goes with "full" or "met" is of whichever quota is
+    # speaking: this type's, or questions of either type.
+    by_type = type_full if full else bool(req or not q_req)
+    has = 'has ' + (count(done, *noun) if by_type else count(q_done, 'question', 'questions'))
+    if full and cap == 0:
+        state, text = 'full', 'takes no ' + noun[1]
+    elif full:
+        state, text = 'full', 'full, ' + has
+    elif q_need > need:
+        state, text = 'need', 'needs {0} more, {1}'.format(
+            q_need, 'at least ' + count(need, *noun) if need else 'any type')
     elif need:
-        state, note = 'need', 'needs {0}'.format(need)
+        state, text = 'need', 'needs {0} more {1}'.format(need, noun[0] if need == 1 else noun[1])
     elif req or q_req:
-        state, note = 'met', 'met'
+        state, text = 'met', 'met, ' + has
     else:
-        state, note = 'none', ''
-    return {'text': text, 'state': state, 'note': note}
+        state, text = 'none', has
+    return {'text': text, 'state': state}
 
 
 def _move_confirm_context(question, qtype, q_set, dest_qset, post=None):
@@ -6605,7 +6615,8 @@ def _move_confirm_context(question, qtype, q_set, dest_qset, post=None):
     # as a writer is concerned, so it comes across ticked.
     carried_names = set()
     dest_tags = []
-    if selected is not None or not current_path:
+    # Uncategorized on purpose still gets the set-wide tags.
+    if selected is not None or not current_path or (post is not None and 'category' in post):
         applicable = get_applicable_tags(dest_qset, selected)
         mine = {(t.category_path, t.name) for t in question.category_tags.all()}
         if post is not None and 'confirm' in post:
@@ -6638,7 +6649,10 @@ def _move_confirm_context(question, qtype, q_set, dest_qset, post=None):
         # What the destination already has on this answer. A question that is
         # not a repeat where it was written can easily be one where it is
         # going, and after the move it is too late to find out cheaply.
-        'dest_repeats': _move_repeat_matches(question, qtype, dest_qset),
+        # Skipped when the page is only asking for another category's tags: the
+        # check reads the whole set and its answer has not changed.
+        'dest_repeats': ([] if post is not None and post.get('tags_only')
+                         else _move_repeat_matches(question, qtype, dest_qset)),
         'dest_repeats_off': not dest_qset.enable_duplicate_checks,
         'dest_categories': dest_entries,
         'category_match': str(twin) if twin is not None else '',

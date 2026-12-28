@@ -106,6 +106,7 @@
     </div>
 </div>
 
+<div id="grid-notices">
 {% if rule_problems %}
 <div class="alert-box warning" id="rule-problems">
     <strong>Distribution rules not met</strong> (<a href="/set_distribution/{{ qset.id }}/">rules</a>):
@@ -133,6 +134,7 @@
     {% endfor %}
 </div>
 {% endif %}
+</div>
 
 {% if not packets %}
 <div class="alert-box info">This set has no packets yet. <a href="/packetize_set/{{ qset.id }}/">Packetize the set</a> to create them.</div>
@@ -465,7 +467,7 @@ $(function() {
     var readOnly = {% if read_only %}true{% else %}false{% endif %};
     // Laid out by category: a question's row depends on what it is, so a
     // change can't be repainted cell by cell the way the numbered grid is --
-    // every change reloads (the scroll position is kept).
+    // every change fetches the page again and swaps the rows in (rebuildRows).
     var byCategory = {% if by_category %}true{% else %}false{% endif %};
 
     // Preserve each grid's horizontal scroll across reloads (e.g. after a swap or
@@ -817,7 +819,7 @@ $(function() {
     });
 
     // Remove every question from one packet. The pool panel and a whole column
-    // change at once, so this one reloads.
+    // change at once, so the numbered grid reloads for this one.
     $('.packet-grid').on('click', '.clear-packet-btn', function(e) {
         e.preventDefault();
         var name = $(this).data('packet-name');
@@ -826,7 +828,7 @@ $(function() {
         }
         $.post('/clear_packet/', { packet_id: $(this).data('packet-id') }, function(response) {
             var json = $.parseJSON(response);
-            if (json.success) { reloadGrid(); } else { alert(json.message); }
+            if (json.success) { rebuildGrid(); } else { alert(json.message); }
         });
     });
 
@@ -870,8 +872,9 @@ $(function() {
             var json = $.parseJSON(response);
             if (json.success) {
                 // An undo can restore a question to the pool or out of it, so
-                // the panel has to be rebuilt: reload, keeping the scroll.
-                reloadGrid();
+                // the panel has to be rebuilt too.
+                rebuildGrid();
+                $btn.prop('disabled', false);
             } else {
                 alert(json.message || 'Nothing to undo.');
                 $btn.prop('disabled', false);
@@ -924,9 +927,7 @@ $(function() {
         scroll: true
     };
 
-    $('.grid-cell').has('.cell-answer').draggable(gridDraggableOptions);
-
-    $('.grid-cell').droppable({
+    var gridDroppableOptions = {
         accept: function(draggable) {
             if ($(draggable).data('qtype') !== $(this).data('qtype') || draggable[0] === this) { return false; }
             // By category there is no order to change: a question can go to
@@ -947,25 +948,72 @@ $(function() {
             var qid = fromPool
                 ? $source.data('qid')
                 : $source.find('.cell-answer').data('qid');
-            $.post('/move_packet_question/', {
-                question_type: $source.data('qtype'),
+            var qtype = $source.data('qtype');
+            moveQuestion({
+                question_type: qtype,
                 question_id: qid,
                 target_packet_id: packetIdForCell($target),
                 target_number: $target.data('num')
-            }, function(response) {
-                var json = $.parseJSON(response);
-                if (json.success) {
-                    if (fromPool) { removeUnpChip($source.data('qtype'), qid); }
-                    refreshGrid();
-                } else {
-                    alert(json.message);
-                }
+            }, $target.hasClass('grid-cell-empty'), function() {
+                if (fromPool) { removeUnpChip(qtype, qid); }
             });
         }
-    });
+    };
+
+    function bindCells($cells) {
+        $cells.has('.cell-answer').draggable(gridDraggableOptions);
+        $cells.droppable(gridDroppableOptions);
+    }
+    bindCells($('.grid-cell'));
+
+    // By category, every empty cell of a packet carries the same number: the
+    // packet's first free one. Once that is used the cells are out of date until
+    // the rows are rebuilt, and a second question sent to it would push the
+    // first one out. So moves there wait their turn, and an empty cell's number
+    // is worked out when the move is sent.
+    var rowsPending = false;
+    var waitingMoves = [];
+
+    function rowsSettled() {
+        rowsPending = false;
+        if (waitingMoves.length) { waitingMoves.shift()(); }
+    }
+
+    function firstFreeNumber(qtype, pid) {
+        var taken = {};
+        $('.packet-grid[data-qtype="' + qtype + '"] .grid-cell').has('.cell-answer').each(function() {
+            if (packetIdForCell($(this)) === pid) { taken[$(this).data('num')] = true; }
+        });
+        var n = 1;
+        while (taken[n]) { n++; }
+        return n;
+    }
+
+    function moveQuestion(post, intoEmpty, onMoved) {
+        if (byCategory && rowsPending) {
+            waitingMoves.push(function() { moveQuestion(post, intoEmpty, onMoved); });
+            return;
+        }
+        if (byCategory) {
+            rowsPending = true;
+            if (intoEmpty) {
+                post.target_number = firstFreeNumber(post.question_type, post.target_packet_id);
+            }
+        }
+        $.post('/move_packet_question/', post, function(response) {
+            var json = $.parseJSON(response);
+            if (json.success) {
+                onMoved();
+                refreshGrid();
+            } else {
+                alert(json.message);
+                rowsSettled();
+            }
+        }).fail(rowsSettled);
+    }
 
     // Clicking a link mid-drag shouldn't navigate
-    $('.grid-cell').on('click', '.cell-answer', function(e) {
+    $('.packet-grid').on('click', '.cell-answer', function(e) {
         if ($(this).closest('.grid-cell').hasClass('ui-draggable-dragging-source')) {
             e.preventDefault();
         }
@@ -1135,16 +1183,10 @@ $(function() {
                             target_packet_id: swapSource.pid, target_number: swapSource.num }
                         : { question_type: swapSource.qtype, question_id: swapSource.qid,
                             target_packet_id: cand.packet_id, target_number: cand.number };
-                    $.post('/move_packet_question/', post, function(response) {
-                        var json = $.parseJSON(response);
-                        if (json.success) {
-                            $swapDialog.dialog('close');
-                            if (cand.unpacketized) {
-                                removeUnpChip(swapSource.qtype, cand.id);
-                            }
-                            refreshGrid();
-                        } else {
-                            alert(json.message);
+                    moveQuestion(post, fill, function() {
+                        $swapDialog.dialog('close');
+                        if (cand.unpacketized) {
+                            removeUnpChip(post.question_type, cand.id);
                         }
                     });
                 });
@@ -1153,7 +1195,7 @@ $(function() {
         });
     }
 
-    $('.grid-cell').on('click', '.swap-btn', function(e) {
+    $('.packet-grid').on('click', '.swap-btn', function(e) {
         e.preventDefault();
         e.stopPropagation();
         var $cell = $(this).closest('.grid-cell');
@@ -1173,7 +1215,7 @@ $(function() {
 
     // Empty slot: open the swap dialog to find/place an existing or unpacketized
     // question (instead of only adding a brand-new one).
-    $('.grid-cell').on('click', '.grid-fill', function(e) {
+    $('.packet-grid').on('click', '.grid-fill', function(e) {
         e.preventDefault();
         e.stopPropagation();
         var $cell = $(this).closest('.grid-cell');
@@ -1218,7 +1260,8 @@ $(function() {
 
     function cellKey(qtype, pid, num) { return qtype + '|' + pid + '|' + num; }
 
-    // key -> the <td> holding that slot, built once (cells never move).
+    // key -> the <td> holding that slot, built once (cells never move). Only
+    // the numbered grid uses it.
     var cellIndex = {};
     $('.grid-cell').each(function() {
         var $cell = $(this);
@@ -1316,9 +1359,9 @@ $(function() {
     // than waiting on a fresh copy of the whole grid, and tell the baseline so
     // the next poll doesn't read our own change as somebody else's.
     function emptyCellNow($cell) {
-        if (byCategory) { reloadGrid(); return; }
         var qtype = $cell.data('qtype');
         repaintCell($cell, null);
+        if (byCategory) { rebuildRows(); return; }
         if (lastState !== null) {
             delete lastState.cells[cellKey(qtype, packetIdForCell($cell), $cell.data('num'))];
             lastState.shape[qtype === 'bonus' ? 'unpacketized_bonus' : 'unpacketized_tossup'] += 1;
@@ -1329,8 +1372,11 @@ $(function() {
         if (lastState === null) { lastState = state; return; }   // first poll is the baseline
         if (byCategory) {
             if (JSON.stringify(lastState.cells) !== JSON.stringify(state.cells) ||
-                    JSON.stringify(lastState.shape.packets) !== JSON.stringify(state.shape.packets)) {
-                reloadGrid();
+                    JSON.stringify(lastState.shape) !== JSON.stringify(state.shape)) {
+                var changedSlots = countChanged(lastState.cells, state.cells);
+                rebuildRows(state, function() {
+                    if (changedSlots) { showLiveNote(changedSlots); }
+                });
             }
             return;
         }
@@ -1351,7 +1397,7 @@ $(function() {
     // put; only a change to the grid's shape (a new row or packet) still needs a
     // reload, and that one keeps the scroll via reloadGrid().
     function refreshGrid() {
-        if (byCategory) { reloadGrid(); return; }
+        if (byCategory) { rebuildRows(); return; }
         $.getJSON('/packet_grid_state/{{ qset.id }}/')
             .done(function(state) {
                 keepRows(state);
@@ -1365,6 +1411,119 @@ $(function() {
             .fail(reloadGrid);
     }
 
+    // After a change that touches the pool as well as the grid.
+    function rebuildGrid() {
+        if (byCategory) { rebuildRows(); } else { reloadGrid(); }
+    }
+
+    function countChanged(before, after) {
+        return Object.keys($.extend({}, before, after)).filter(function(key) {
+            return JSON.stringify(before[key]) !== JSON.stringify(after[key]);
+        }).length;
+    }
+
+    // The packets across the top, to tell whether the columns still match.
+    function columnKey(root) {
+        return $(root).find('.packet-grid thead a[href^="/edit_packet/"]').map(function() {
+            return $(this).attr('href') + ' ' + $(this).text();
+        }).get().join('|');
+    }
+
+    // Which row is at the top of the screen, named by its category and its place
+    // in that category's block, so the same line can be found after a rebuild.
+    function blockRows(qtype, top) {
+        return $('.packet-grid[data-qtype="' + qtype + '"] .cat-row').filter(function() {
+            return $(this).attr('data-top') === top;
+        });
+    }
+    function scrollAnchor() {
+        var anchor = null;
+        $('.packet-grid .cat-row').each(function() {
+            var y = this.getBoundingClientRect().top;
+            if (y < 0) { return; }
+            if (y < window.innerHeight) {
+                var qtype = $(this).closest('.packet-grid').data('qtype');
+                var top = $(this).attr('data-top');
+                anchor = { qtype: qtype, top: top, index: blockRows(qtype, top).index(this), y: y };
+            }
+            return false;
+        });
+        return anchor;
+    }
+    function restoreAnchor(anchor, pageTop) {
+        var $rows = anchor ? blockRows(anchor.qtype, anchor.top) : $();
+        if (!$rows.length) { window.scrollTo(window.pageXOffset, pageTop); return; }
+        var row = $rows[Math.min(anchor.index, $rows.length - 1)];
+        window.scrollBy(0, row.getBoundingClientRect().top - anchor.y);
+    }
+
+    function placedKeys() {
+        var keys = {};
+        $('.packet-grid .grid-cell').has('.cell-answer').each(function() {
+            keys[placedKey($(this))] = true;
+        });
+        return keys;
+    }
+    function placedKey($cell) {
+        return cellKey($cell.data('qtype'), packetIdForCell($cell), $cell.find('.cell-answer').data('qid'));
+    }
+
+    // The by-category repaint: fetch this page afresh and take its rows, pool
+    // and notices, leaving everything else (and the scroll) where it is. Only a
+    // change to the packets themselves still reloads. `state` is the snapshot
+    // that prompted this, when there is one; after our own change a new one is
+    // asked for, so the next poll doesn't take it for somebody else's.
+    var rebuildSeq = 0;
+    function rebuildRows(state, done) {
+        var seq = ++rebuildSeq;
+        rowsPending = true;
+        var snapshot = state ? $.Deferred().resolve(state) : $.getJSON('/packet_grid_state/{{ qset.id }}/');
+        var page = $.ajax({ url: window.location.pathname + window.location.search, dataType: 'html', cache: false });
+        $.when(snapshot, page).done(function(stateResult, pageResult) {
+            var fresh = new DOMParser().parseFromString(pageResult[0], 'text/html');
+            var newState = state || stateResult[0];
+            (function apply() {
+                if (seq !== rebuildSeq) { return; }        // a later rebuild has it
+                if (dragging) { setTimeout(apply, 100); return; }
+                if (!newState.ok || !columnKey(fresh) || columnKey(fresh) !== columnKey(document)) {
+                    reloadGrid();
+                    return;
+                }
+                swapInRows(fresh);
+                lastState = newState;
+                rowsSettled();
+                if (done) { done(); }
+            })();
+        }).fail(function() { if (seq === rebuildSeq) { reloadGrid(); } });
+    }
+
+    function swapInRows(fresh) {
+        var before = placedKeys();
+        var anchor = scrollAnchor();
+        var pageTop = window.pageYOffset;
+
+        $('#grid-notices').html($(fresh).find('#grid-notices').html());
+        $('.unp-list').each(function() {
+            var listTop = this.scrollTop;
+            $(this).empty().append($(fresh).find('#' + this.id).children());
+            this.scrollTop = listTop;
+        });
+        $('.unp-item').draggable(unpDraggableOptions);
+        syncUnpPanel();
+        $('.packet-grid').each(function() {
+            var rows = $(fresh).find('.packet-grid[data-qtype="' + $(this).data('qtype') + '"] > tbody').children();
+            $(this).children('tbody').empty().append(rows);
+        });
+
+        var $cells = $('.packet-grid .grid-cell');
+        bindCells($cells);
+        var $moved = $cells.has('.cell-answer').filter(function() { return !before[placedKey($(this))]; });
+        $moved.addClass('grid-cell-updated');
+        setTimeout(function() { $moved.removeClass('grid-cell-updated'); }, 2500);
+
+        restoreAnchor(anchor, pageTop);
+    }
+
     function showLiveNote(count) {
         var $note = $('#grid-live-note');
         $note.text(count + (count === 1 ? ' slot' : ' slots') +
@@ -1375,8 +1534,12 @@ $(function() {
     function poll() {
         // Don't repaint out from under a drag, or while the swap dialog is open;
         // and don't poll a tab nobody is looking at.
-        if (dragging || document.hidden || $('#swap-dialog').dialog('isOpen')) return;
+        if (dragging || rowsPending || document.hidden || $('#swap-dialog').dialog('isOpen')) return;
+        var seq = rebuildSeq;
         $.getJSON('/packet_grid_state/{{ qset.id }}/', function(state) {
+            // Asked before a change of ours that has since been drawn, or is
+            // being: out of date.
+            if (rowsPending || seq !== rebuildSeq) return;
             if (state && state.ok) applyState(state);
         });
     }

@@ -214,14 +214,22 @@
         /* Wraps inside its cell: on one unbreakable line the three controls
            ran into the Actions column beside them. */
         .editor-tag-add { display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
-            margin-top: 5px; max-width: 16rem; }
-        .editor-tag-add .button { margin: 0; }
-        .editor-tag-add select, .editor-tag-add input { display: inline-block; width: auto; height: auto;
-            margin: 0 4px 0 0; padding: 2px 4px; font-size: 0.8em; }
-        .editor-tag-add .editor-tag-free-input { max-width: 110px; }
-        /* width:auto sizes a select to its longest option, and a full category
-           path ran the cell off the side of the table. */
-        .editor-tag-add .editor-tag-cat-select { max-width: 9.5rem; }
+            width: 9rem; }
+        .editor-tag-add select, .editor-tag-add input[type=text] { height: 1.8rem; margin: 0;
+            padding: 0 6px; font-size: .75rem; border-radius: 7px; }
+        .editor-tag-add select { flex: 0 0 100%; padding-right: 22px; }
+        .editor-tag-add input[type=text] { flex: 1 1 0; width: 0; min-width: 0; }
+        .editor-tag-add .button.tiny { flex: 0 0 auto; margin: 0; padding: 0 7px; height: 1.8rem;
+            line-height: 1.8rem; min-height: 0; font-size: .75rem; }
+        /* The member table. The select's arrow is a background image, so the
+           text needs room kept for it on the right. */
+        #editors .member-role-select, #editors select[name=default_role] {
+            width: auto; height: 2.1rem; margin: 0; padding: 0 26px 0 10px; font-size: .8125rem;
+            background-position: right 6px center; }
+        #editors .writers-scroll { overflow-x: auto; margin-bottom: 1.25rem; }
+        #editors #writers-table { margin: 0; }
+        #editors #writers-table th, #editors #writers-table td { padding: 9px 6px; vertical-align: middle; }
+        #editors #writers-table th:first-child, #editors #writers-table td:first-child { padding-left: 12px; }
         /* The overview's actions. One row per group rather than one full-width
            panel per link: nine stacked panels made a short list of links look
            like a long page, and buried the one thing everybody can use. */
@@ -827,7 +835,7 @@
                     {% csrf_token %}
                     <input type="hidden" name="action" value="set_role">
                     <label style="display:inline-block; margin-right:6px;">Suggested role on approval
-                        <select name="default_role" style="display:inline-block; width:auto; margin:0 4px;">
+                        <select name="default_role" style="display:inline-block; margin:0 4px;">
                             <option value="writer" {% if join_link.default_role == "writer" %}selected{% endif %}>Writer</option>
                             <option value="editor" {% if join_link.default_role == "editor" %}selected{% endif %}>Editor</option>
                         </select>
@@ -867,7 +875,7 @@
                     {% csrf_token %}
                     <input type="hidden" name="action" value="create">
                     <label style="display:inline-block; margin-right:6px;">Suggested role on approval
-                        <select name="default_role" style="display:inline-block; width:auto; margin:0 4px;">
+                        <select name="default_role" style="display:inline-block; margin:0 4px;">
                             <option value="writer">Writer</option>
                             <option value="editor">Editor</option>
                         </select>
@@ -879,6 +887,7 @@
             </div>
         {% endif %}
 
+        <div class="writers-scroll">
         <table class="tablesorter table-striped table-hover" id="writers-table">
             <thead>
                 <tr>
@@ -917,8 +926,8 @@
                         {% endif %}{% endwith %}
                     </td>
                     <td><a href="/contributor/{{ qset.id }}/{{ writer.writer.id}}">{{ writer.writer.user.first_name }} {{ writer.writer.user.last_name }}</a></td>
-                    <td><a href="/contributor/{{ qset.id }}/{{ writer.writer.id}}">{{ writer.writer.user.username }}</a></td>
-                    <td>{{ writer.writer.user.email }} </td>
+                    <td><a href="/contributor/{{ qset.id }}/{{ writer.writer.id}}">{{ writer.writer.user.username|break_before_at }}</a></td>
+                    <td>{{ writer.writer.user.email|break_before_at }}</td>
                     <td>{{ writer.tu_written }}</td>
                     <td>{{ writer.bonus_written }}</td>
                     <td>{{ writer.question_percent|floatformat }}%</td>
@@ -973,6 +982,7 @@
                 {% endfor %}
             </tbody>
         </table>
+        </div>
     </div>
     <div class="content" id="questions">
 

@@ -17,6 +17,11 @@ def lookup(dict, key):
     else:
         return 0
 
+@register.filter(name='break_before_at')
+def break_before_at(address):
+    """An email address that may wrap before its @ in a narrow column."""
+    return mark_safe(escape(address or '').replace('@', '<wbr>@'))
+
 @register.filter(name='tossup_or_bonus')
 def tossup_or_bonus(type):
     return str(type)
@@ -313,6 +318,20 @@ def without_alternates(line):
     answer itself, which is what a browser tab needs to say. A bracket left
     unclosed runs to the end of the line, so it goes too."""
     return ' '.join(re.sub(r'\[[^\]]*\]?', ' ', line or '').split())
+
+
+@register.filter(name='bonus_title')
+def bonus_title(bonus):
+    """A bonus as a browser tab names it: "Vietnam / Spanish Civil War / Japan".
+    The difficulty order some writers leave after the last answer, "(emh)", is
+    not part of the answer."""
+    parts = []
+    for line in (bonus.part1_answer, bonus.part2_answer, bonus.part3_answer):
+        answer = without_alternates(answer_no_formatting(line or ''))
+        answer = re.sub(r'\s*\((?:emh|ehm|meh|mhe|hem|hme)\)\s*$', '', answer, flags=re.I)
+        if answer:
+            parts.append(str(short_preview(answer)))
+    return ' / '.join(parts)
 
 
 @register.filter(name='track_changes_diff')

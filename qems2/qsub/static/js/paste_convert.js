@@ -1722,6 +1722,9 @@ $(function () {
             if (e.target === $form[0] && !e.isDefaultPrevented()) { submitting = true; }
         });
 
+        // Deleted: there is nothing left to save the edits to.
+        $(document).on('question-deleted', function () { leaveOk = true; });
+
         $(window).on('beforeunload', function (e) {
             if (submitting || leaveOk || !dirty()) { return; }
             e.preventDefault();

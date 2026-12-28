@@ -8,7 +8,7 @@
 {% load comments %}
 {% load filters %}
 
-{% block title %}{% if bonus %}{{ bonus.part1_answer|answer_no_formatting|without_alternates|short_preview }}{% else %}Edit Bonus{% endif %} - QEMS3{% endblock %}
+{% block title %}{% if bonus %}{{ bonus|bonus_title }}{% else %}Edit Bonus{% endif %} - QEMS3{% endblock %}
 {% block body_class %}edit-page-wide{% endblock %}
 
 {% block content %}
