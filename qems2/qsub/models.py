@@ -2264,8 +2264,8 @@ class Tossup (CoCreditMixin, models.Model):
             return None
 
     def get_question_history(self):
-        tossups = []
-        bonuses = []
+        tossups = TossupHistory.objects.none()
+        bonuses = BonusHistory.objects.none()
 
         if (self.question_history is not None):
             tossups = TossupHistory.objects.filter(question_history=self.question_history)
@@ -2638,13 +2638,12 @@ class Bonus(CoCreditMixin, models.Model):
             return None
 
     def get_question_history(self):
-        tossups = []
-        bonuses = []
+        tossups = TossupHistory.objects.none()
+        bonuses = BonusHistory.objects.none()
 
         if (self.question_history is not None):
             tossups = TossupHistory.objects.filter(question_history=self.question_history)
             bonuses = BonusHistory.objects.filter(question_history=self.question_history)
-            print("is not null")
 
         return tossups, bonuses
 
