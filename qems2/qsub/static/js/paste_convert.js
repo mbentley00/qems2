@@ -187,6 +187,17 @@ $(function () {
         var isNote = (tag === 'span' &&
                       /\bq-note\b/.test(node.getAttribute('class') || ''));
 
+        // A literal parenthesis (one that is not a pronunciation guide's)
+        // shows in the rich editor without its backslash; put it back.
+        // Anything typed against it can end up inside the span, so only the
+        // parenthesis the span was made for is escaped.
+        if (tag === 'span' && /\bq-paren\b/.test(node.getAttribute('class') || '')) {
+            var paren = inner.indexOf(node.getAttribute('data-paren') || '(');
+            if (paren !== -1 && inner.charAt(paren - 1) !== '\\') {
+                inner = inner.slice(0, paren) + '\\' + inner.slice(paren);
+            }
+        }
+
         // Apply QEMS markup wrappers
         if (isBold && isUnderline) {
             inner = wrapInlineMarkup(inner, '_');
@@ -472,6 +483,71 @@ $(function () {
         return text;
     }
 
+    /**
+     * What the Not PG button does, worked out on the markup. [s, e) is the
+     * selection (s === e for a bare caret). Guides there become literal
+     * parentheses, \(like this\), and lose the mark on their word(s); if there
+     * are no guides there, literal parentheses go back to plain ones.
+     */
+    function applyNotPgButton(text, s, e) {
+        var re = /(\\?)\(([^()]*)\)/g, m, hits = [];
+        while ((m = re.exec(text)) !== null) {
+            var start = m.index, end = start + m[0].length;
+            // A caret just past the ")" counts, closing markup or not.
+            var hit = s === e
+                ? (start <= s && (s <= end || /^[_~]+$/.test(text.slice(end, s))))
+                : (start < e && end > s);
+            var inner = m[2].replace(/\\$/, '');
+            if (!hit || isPowerMark(inner) || !inner.trim()) { continue; }
+            hits.push({start: start, end: end, literal: !!m[1], inner: inner,
+                       guide: !m[1] && (parenIsGuide(inner) || endsWithPgTarget(text.slice(0, start)))});
+        }
+        var guides = hits.filter(function (h) { return h.guide; });
+        var todo = guides.length ? guides : hits.filter(function (h) { return h.literal; });
+        for (var i = todo.length - 1; i >= 0; i--) {
+            var h = todo[i];
+            var head = text.slice(0, h.start), tail = text.slice(h.end);
+            if (!h.guide) {
+                text = head + '(' + h.inner + ')' + tail;
+                continue;
+            }
+            if (endsWithPgTarget(head)) {
+                var pair = pgPairs(head).pop();
+                if (pair) {
+                    head = head.slice(0, pair[0]) + head.slice(pair[0] + 2, pair[1]) +
+                        head.slice(pair[1] + 2);
+                }
+            }
+            text = head + '\\(' + h.inner + '\\)' + tail;
+        }
+        return text;
+    }
+
+    /**
+     * Make both halves of a pair literal when one is. The rich editor hides the
+     * backslashes, so deleting and retyping one parenthesis would otherwise
+     * leave a mismatched pair with nothing on screen to show for it.
+     */
+    function balanceLiteralParens(text) {
+        return (text || '').split('\n').map(function (line) {
+            var open = [], add = [];
+            for (var i = 0; i < line.length; i++) {
+                var c = line.charAt(i);
+                if (c !== '(' && c !== ')') { continue; }
+                var here = {at: i, literal: line.charAt(i - 1) === '\\'};
+                if (c === '(') { open.push(here); continue; }
+                var mate = open.pop();
+                if (mate && mate.literal !== here.literal) {
+                    add.push(mate.literal ? here.at : mate.at);
+                }
+            }
+            add.sort(function (a, b) { return b - a; }).forEach(function (at) {
+                line = line.slice(0, at) + '\\' + line.slice(at);
+            });
+            return line;
+        }).join('\n');
+    }
+
     function isPowerMark(inner) {
         var s = (inner || '').trim();
         return s === '*' || s === '+';
@@ -517,6 +593,8 @@ $(function () {
         autoMarkPgTargets: autoMarkPgTargets,
         markGuideAt: markGuideAt,
         applyPgButton: applyPgButton,
+        applyNotPgButton: applyNotPgButton,
+        balanceLiteralParens: balanceLiteralParens,
         repairPgAnchors: repairPgAnchors,
         isPowerMark: isPowerMark,
         parenIsGuide: parenIsGuide,
@@ -1262,8 +1340,7 @@ $(function () {
     /**
      * QEMS markup -> display HTML for the clipboard, mirroring the server-side
      * renderer: escaped literals (\_ \~ \( \)) resolve to their plain
-     * character (unlike the rich editor, which keeps them visible for
-     * round-tripping).
+     * character.
      */
     function qemsToCopyHtml(text) {
         var html = (text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

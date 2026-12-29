@@ -74,6 +74,13 @@ $(function () {
                 }
                 return '<span class="pg-guide">(' + inner + ')</span>';
             });
+        // \( and \) are parentheses that are not a guide's. They show as the
+        // plain parentheses they print as; the span is what puts the backslash
+        // back. An escaped power mark keeps its backslashes on show, or it
+        // would look like (and be painted as) a real one.
+        html = html.replace(/\\\([*+]\\\)|\\([()])/g, function (all, paren) {
+            return paren ? '<span class="q-paren" data-paren="' + paren + '">' + paren + '</span>' : all;
+        });
         html = html.replace(/@@QXUS@@/g, '\\_').replace(/@@QXTI@@/g, '\\~');
         return html;
     }
@@ -90,7 +97,7 @@ $(function () {
     // moved into or out of; typing beside those is handled elsewhere.
     function isFormatting(el) {
         if (/^(B|STRONG|U|I|EM)$/.test(el.nodeName)) { return true; }
-        return el.nodeName === 'SPAN' && /\bq-(power|superpower|power-run)\b/.test(el.className || '');
+        return el.nodeName === 'SPAN' && /\bq-(power|superpower|power-run|paren)\b/.test(el.className || '');
     }
 
     function isLineBreak(n) {
@@ -184,7 +191,8 @@ $(function () {
 
     // Editor HTML -> QEMS markup
     function htmlToQems(html, multiline) {
-        var text = window.QemsMarkup.htmlToQems(html).replace(/\u00a0/g, ' ');
+        var text = window.QemsMarkup.balanceLiteralParens(
+            window.QemsMarkup.htmlToQems(html).replace(/\u00a0/g, ' '));
         if (multiline) {
             return tidyMultiline(text).replace(/^\s+/, '').replace(/\s+$/, '');
         }
@@ -248,6 +256,9 @@ $(function () {
 
     var enhanceCount = 0;
 
+    var NOT_PG_TITLE = 'These parentheses are part of the text, not a pronunciation guide. ' +
+        'Click inside them first.';
+
     // What an empty field says. The edit pages have no field labels, so this
     // is how an empty one says what it is for. The tossup's two fields are
     // labelled wherever they show (the edit page uses the one combined box
@@ -299,6 +310,8 @@ $(function () {
             // Guess every unmarked guide\'s target from how many words its
             // respelling has, so marks don't have to be placed by hand.
             '  <a href="#" class="rich-editor-btn rich-editor-pg" data-cmd="pgauto" title="Mark the target of every pronunciation guide in this field, guessing the word(s) each one covers from its respelling">PG auto</a>' +
+            // Parentheses that are part of the text, not a guide: \(...\).
+            '  <a href="#" class="rich-editor-btn rich-editor-pg" data-cmd="notpg" title="' + NOT_PG_TITLE + '">Not PG</a>' +
             // A note to the moderator/players (\N...\N): read aloud, but never
             // counted toward the question length. A toggle, like PG.
             '  <a href="#" class="rich-editor-btn rich-editor-note" data-cmd="note" title="Add a note to the players or moderator, or mark the selected text as one. Notes don\'t count toward length.">Note</a>' +
@@ -516,7 +529,11 @@ $(function () {
         // QemsMarkup.applyPgButton (it tidies sloppy edges, half-selected
         // words and swept-in punctuation), and the editor is then redrawn from
         // the result, so what shows is exactly what the Proof tab will show.
-        function wrapPgTarget() {
+        function wrapPgTarget() { editMarkup(window.QemsMarkup.applyPgButton); }
+
+        // Run change(markup, start, end) on the field's markup and the
+        // selection's place in it, and redraw from what it returns.
+        function editMarkup(change) {
             var sel = window.getSelection();
             if (!sel || !sel.rangeCount) { return; }
             var range = sel.getRangeAt(0);
@@ -540,7 +557,7 @@ $(function () {
             var e = collapsed ? s : text.indexOf(SEL_END);
             text = text.replace(SEL_END, '');
             if (s !== -1 && e !== -1) {
-                text = window.QemsMarkup.applyPgButton(text, s, e);
+                text = change(text, s, e);
             }
             $ta.val(text);
             resyncUp();
@@ -641,6 +658,22 @@ $(function () {
             var sel = window.getSelection();
             sel.removeAllRanges();
             sel.addRange(r);
+        }
+
+        // Whether the caret is in (or just past) a pair of literal parentheses.
+        function inLiteralParens() {
+            var caret = caretOffsets();
+            if (!caret) { return false; }
+            var text = $editor[0].textContent, at = caret.start;
+            if (text.charAt(at - 1) === ')') { at--; }
+            var open = at > 0 ? text.lastIndexOf('(', at - 1) : -1;
+            if (open === -1 || text.slice(open, at).indexOf(')') !== -1) { return false; }
+            var pos = 0, nodes = textNodes();
+            for (var i = 0; i < nodes.length; i++) {
+                pos += nodes[i].length;
+                if (open < pos) { return !!spanAt(nodes[i], 'q-paren'); }
+            }
+            return false;
         }
 
         // Where a superpower run ends: just past the "(+)", when the stem also
@@ -1038,6 +1071,11 @@ $(function () {
                     $(this).attr('title', inPg
                         ? 'Remove this pronunciation-guide mark (or select fewer words to shrink it)'
                         : 'Mark pronunciation-guide target: select the word(s) and their ("...") guide');
+                } else if (cmd === 'notpg') {
+                    active = inLiteralParens();
+                    $(this).attr('title', active
+                        ? 'Not a pronunciation guide. Click to make these parentheses a guide again.'
+                        : NOT_PG_TITLE);
                 } else if (cmd === 'note') {
                     active = inNote;
                     $(this).attr('title', inNote
@@ -1170,6 +1208,8 @@ $(function () {
             $editor.focus();
             if (cmd === 'pgtarget') {
                 wrapPgTarget();
+            } else if (cmd === 'notpg') {
+                editMarkup(window.QemsMarkup.applyNotPgButton);
             } else if (cmd === 'pgauto') {
                 autoMarkPgTargets();
             } else if (cmd === 'note') {
