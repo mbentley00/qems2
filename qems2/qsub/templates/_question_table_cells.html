@@ -53,7 +53,7 @@ usual.
     <td>{% if qtype == 'tossup' %}{{ q|tossup_last_comment_date|to_short_datetime }}{% else %}{{ q|bonus_last_comment_date|to_short_datetime }}{% endif %}</td>
     {% comment %}The rest are offered only by advanced search.{% endcomment %}
     {% elif col.key == 'type' %}
-    <td>{% if qtype == 'tossup' %}Tossup{% else %}Bonus{% endif %}</td>
+    <td>{{ q|kind_label }}</td>
     {% elif col.key == 'number' %}
     <td class="qtable-length">{% if q.question_number %}{{ q.question_number }}{% endif %}</td>
     {% elif col.key == 'editor' %}

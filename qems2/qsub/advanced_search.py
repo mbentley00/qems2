@@ -13,9 +13,11 @@ views.py renders it.
 """
 from datetime import datetime, time
 
-from django.db.models import Q
+from django.db.models import Q, TextField
+from django.db.models.functions import Cast
 from django.utils import timezone
 
+from . import special_questions
 from .models import Tossup, Bonus, QuestionSet, CategoryTag, Packet
 from .model_utils import QUESTION_LIST_RELATED, QUESTION_LIST_PREFETCH, attach_question_comments
 from .utils import search_text
@@ -147,14 +149,14 @@ def _int(value):
 
 def run(params, set_ids):
     """The questions matching `params` (a QueryDict) within `set_ids`."""
-    kinds = params.get('type', 'both')
+    wanted = params.get('type', 'both')
     text = search_text(params.get('text', '').strip())
     answer = search_text(params.get('answer', '').strip())
     category = params.get('category', '')
     found = []
-    for model, kind in ((Tossup, 'tossup'), (Bonus, 'bonus')):
-        if kinds not in ('both', kind):
-            continue
+    everything = wanted == 'both'
+    for kind, qs in special_questions.search_querysets(
+            ['tossup', 'bonus'] if everything else [wanted], not everything):
         # Only a bonus has part difficulties, so asking for one rules tossups
         # out; only a tossup carries power marks, so the reverse.
         if kind == 'tossup' and params.get('difficulty', '') in ('e', 'm', 'h'):
@@ -162,7 +164,7 @@ def run(params, set_ids):
         power = params.get('power', '')
         if kind == 'bonus' and power in POWER_FILTERS:
             continue
-        qs = model.objects.filter(question_set_id__in=set_ids)
+        qs = qs.filter(question_set_id__in=set_ids)
         if text:
             qs = qs.filter(Q(search_question_content__icontains=text)
                            | Q(search_question_answers__icontains=text))
@@ -204,8 +206,10 @@ def run(params, set_ids):
         if kind == 'bonus':
             diff = params.get('difficulty', '')
             if diff in ('e', 'm', 'h'):
-                qs = qs.filter(Q(part1_difficulty=diff) | Q(part2_difficulty=diff)
-                               | Q(part3_difficulty=diff))
+                # A lightning round's later parts are in a JSON list
+                qs = qs.annotate(later_parts=Cast('extra_parts', TextField())).filter(
+                    Q(part1_difficulty=diff) | Q(part2_difficulty=diff) | Q(part3_difficulty=diff)
+                    | Q(later_parts__contains='"difficulty": "{0}"'.format(diff)))
         qs = (qs.distinct().select_related(*QUESTION_LIST_RELATED, 'proofreader__user')
               .prefetch_related(*QUESTION_LIST_PREFETCH).prefetch_related('category_tags')
               .order_by('question_set__name', 'packet__packet_name', 'question_number', 'id'))

@@ -99,7 +99,7 @@ def collect(qset):
                     continue
                 ids = list(rows[rel])
                 for i in range(0, len(ids), 500):
-                    if add(model, model.objects.filter(**{f.name + '__in': ids[i:i + 500]}).distinct()):
+                    if add(model, model._base_manager.filter(**{f.name + '__in': ids[i:i + 500]}).distinct()):
                         changed = True
         # Pointed at *from* the questions, but each history belongs to one
         # question, so it is owned like a child.
@@ -196,9 +196,9 @@ def _readable_packets(qset):
     groups.append(('Unpacketized', dict(packet__isnull=True)))
     out = []
     for name, where in groups:
-        tus = list(Tossup.objects.filter(question_set=qset, **where)
+        tus = list(Tossup.every.filter(question_set=qset, **where)
                    .select_related('category', 'author').order_by('question_number', 'pk'))
-        bos = list(Bonus.objects.filter(question_set=qset, **where)
+        bos = list(Bonus.every.filter(question_set=qset, **where)
                    .select_related('category', 'author').order_by('question_number', 'pk'))
         if tus or bos:
             out.append((name, yapp_export.packet_to_yapp(tus, bos, version=2, name=name,

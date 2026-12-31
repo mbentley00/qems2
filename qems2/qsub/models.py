@@ -13,6 +13,7 @@ import json
 
 from collections import OrderedDict
 from .utils import *
+from . import special_questions
 
 # Create your models here.
 
@@ -323,8 +324,9 @@ class QuestionSet (models.Model):
         """What each {token} stands for, as a plain string."""
         related = ('author', 'proofreader')
         prefetch = ('co_authors__user',)
-        questions = (list(self.tossup_set.select_related(*related).prefetch_related(*prefetch))
-                     + list(self.bonus_set.select_related(*related).prefetch_related(*prefetch)))
+        questions = [q for model in (Tossup, Bonus)
+                     for q in model.every.filter(question_set=self)
+                     .select_related(*related).prefetch_related(*prefetch)]
         names = self._credit_names
         # Each question's credited names (its freeform credit when it has one,
         # then any co-authors), one person at a time.
@@ -456,6 +458,35 @@ class QuestionSet (models.Model):
     # Spares for the whole set, written like anything else and never placed.
     extra_tossups = models.PositiveIntegerField(default=0)
     extra_bonuses = models.PositiveIntegerField(default=0)
+
+    # The special question types (see special_questions.py), each off until the
+    # set asks for it. They are counted and numbered apart from the tossups and
+    # bonuses above.
+    lightning_rounds = models.BooleanField(default=False)
+    lightning_parts = models.PositiveIntegerField(default=8, blank=True)
+    lightning_per_packet = models.PositiveIntegerField(default=1, blank=True)
+    related_bonuses = models.BooleanField(default=False)
+    related_per_packet = models.PositiveIntegerField(default=1, blank=True)
+    single_bonuses = models.BooleanField(default=False)
+    single_per_packet = models.PositiveIntegerField(default=1, blank=True)
+    lightning_tiebreak_per_packet = models.PositiveIntegerField(default=0)
+    related_tiebreak_per_packet = models.PositiveIntegerField(default=0)
+    single_tiebreak_per_packet = models.PositiveIntegerField(default=0)
+    extra_lightning = models.PositiveIntegerField(default=0)
+    extra_related = models.PositiveIntegerField(default=0)
+    extra_single = models.PositiveIntegerField(default=0)
+    # A custom set's sections, as JSON (see packet_structure.py). Blank for the
+    # rest: tossups and bonuses, or tossups only.
+    packet_structure = models.TextField(blank=True, default='')
+
+    @property
+    def special_kinds(self):
+        """The special types this set's pages mention: none, for most sets."""
+        return special_questions.shown_kinds(self)
+
+    @property
+    def enabled_special_kinds(self):
+        return special_questions.enabled_kinds(self)
     # What the set had before it switched (set totals, tiebreak entries and
     # packetizer quotas, by category path), so the switch can be undone.
     # Empty for a set that never switched or was created per packet.
@@ -753,7 +784,7 @@ class PacketSlotVacancy(models.Model):
     question_set = models.ForeignKey(QuestionSet, on_delete=models.CASCADE)
     packet = models.ForeignKey(Packet, on_delete=models.CASCADE)
     question_number = models.PositiveIntegerField()
-    question_type = models.CharField(max_length=10)  # 'tossup' or 'bonus'
+    question_type = models.CharField(max_length=10)  # 'tossup', 'bonus' or a special kind
     category = models.TextField(blank=True, default='')
 
     class Meta:
@@ -1199,8 +1230,8 @@ class Distribution(models.Model):
         if count:
             blockers.append('{0} set{1} built on this distribution ({2}).'.format(
                 count, ' is' if count == 1 else 's are', describe_sets(sets, writer)))
-        questions = (Tossup.objects.filter(category__distribution=self).count()
-                     + Bonus.objects.filter(category__distribution=self).count())
+        questions = (Tossup.every.filter(category__distribution=self).count()
+                     + Bonus.every.filter(category__distribution=self).count())
         if questions:
             blockers.append('{0} question{1} filed in its categories.'.format(
                 questions, ' is' if questions == 1 else 's are'))
@@ -1478,7 +1509,8 @@ class DistributionEntry(models.Model):
             blockers.append('{0} other set{1} use{2} this distribution ({3}).'.format(
                 count, '' if count == 1 else 's', 's' if count == 1 else '',
                 describe_sets(others, writer)))
-        questions = self.tossup_set.count() + self.bonus_set.count()
+        questions = (Tossup.every.filter(category=self).count()
+                     + Bonus.every.filter(category=self).count())
         if questions:
             blockers.append('{0} question{1} {2} filed in {3}; move them first.'.format(
                 questions, '' if questions == 1 else 's',
@@ -1637,6 +1669,23 @@ class DistributionLine(models.Model):
         self.categories = '\n'.join(keep)
 
 
+class SpecialTarget(models.Model):
+    """How many of a special question type a set wants from one top-level
+    category, over the whole set. A category without a row has no target."""
+
+    question_set = models.ForeignKey(QuestionSet, on_delete=models.CASCADE,
+                                     related_name='special_targets')
+    kind = models.CharField(max_length=20)
+    category = models.CharField(max_length=200)
+    count = models.PositiveIntegerField()
+
+    class Meta:
+        unique_together = [('question_set', 'kind', 'category')]
+
+    def __str__(self):
+        return '{0!s}: {1} {2}'.format(self.question_set, self.category, self.kind)
+
+
 class DistributionLineItem(models.Model):
     """A row of a line's breakdown: a subcategory of the line's category
     ("Science - Biology", 1.25 / 1.25), or for a pool one of its member
@@ -1756,9 +1805,9 @@ class CategoryTag(models.Model):
         tossups") starts out complete and stops being so once it overflows.
         """
         if tu_done is None:
-            tu_done = self.tossups.filter(question_set_id=self.question_set_id).count()
+            tu_done = self.tossups.filter(question_set_id=self.question_set_id, kind='').count()
         if bs_done is None:
-            bs_done = self.bonuses.filter(question_set_id=self.question_set_id).count()
+            bs_done = self.bonuses.filter(question_set_id=self.question_set_id, kind='').count()
         q_done = tu_done + bs_done
         tu_ok = self.num_tossups == 0 or tu_done >= self.num_tossups
         bs_ok = self.num_bonuses == 0 or bs_done >= self.num_bonuses
@@ -2004,7 +2053,30 @@ def stamp_review_fields(question, edit_type, changer):
         question.head_edited_date = None
 
 
+class OrdinaryManager(models.Manager):
+    """A model's ordinary questions, leaving out the special types. This is
+    the default manager, so qset.tossup_set and packet.bonus_set are filtered
+    the same way: what counts, places and numbers questions never sees a
+    special one unless it asks for it (special_questions.py)."""
+
+    def get_queryset(self):
+        rows = super(OrdinaryManager, self).get_queryset()
+        # A category tag or a co-credit is on a question whatever its type, so
+        # the managers behind those links (which have a `through`) see all.
+        return rows if hasattr(self, 'through') else rows.filter(kind='')
+
+
 class Tossup (CoCreditMixin, models.Model):
+    #: Ordinary tossups. `every` adds the related tossup/bonus pairs; use it to
+    #: look a question up by id, and for anything about all of a set's rows.
+    objects = OrdinaryManager()
+    every = models.Manager()
+
+    kind = models.CharField(max_length=10, blank=True, default='', db_index=True)
+    # The follow-up of a related tossup/bonus.
+    bonus_text = models.TextField(blank=True, default='')
+    bonus_answer = models.TextField(blank=True, default='')
+
     # SET_NULL: deleting a packet sends its questions back to unpacketized.
     packet = models.ForeignKey(Packet, on_delete=models.SET_NULL, null=True)
     question_set = models.ForeignKey(QuestionSet, on_delete=models.CASCADE)
@@ -2096,6 +2168,8 @@ class Tossup (CoCreditMixin, models.Model):
         # never takes in the space or comma beside it.
         self.tossup_text = tidy_format_edges(self.tossup_text)
         self.tossup_answer = tidy_format_edges(self.tossup_answer)
+        self.bonus_text = tidy_format_edges(self.bonus_text)
+        self.bonus_answer = tidy_format_edges(self.bonus_answer)
         self.has_power, self.has_superpower = power_marks(self.tossup_text)
         # A save that names its fields still has to carry these along.
         update_fields = kwargs.get('update_fields')
@@ -2126,7 +2200,9 @@ class Tossup (CoCreditMixin, models.Model):
                 'category': category_id,
                 'category_name': category_name.strip(),
                 'author': self.author.id,
-                'question_number': self.question_number}
+                'question_number': self.question_number,
+                **({'kind': self.kind, 'bonus_text': self.bonus_text,
+                    'bonus_answer': self.bonus_answer} if self.kind else {})}
 
     def to_latex(self):
 
@@ -2139,6 +2215,8 @@ class Tossup (CoCreditMixin, models.Model):
 
     def to_plain_text(self, include_category=False, include_character_count=False):
         output = self.tossup_text + "\nANSWER: " + self.tossup_answer + "\n"
+        if self.kind:
+            output = special_questions.format_text(self) + "\n"
         if (include_category and self.category is not None):
             output = output + str(self.category) + "\n"
         if (include_character_count):
@@ -2203,7 +2281,11 @@ class Tossup (CoCreditMixin, models.Model):
         output = ''
         quoted = self.guides_require_quotes()
         text_html = get_formatted_question_html(self.tossup_text, False, True, False, True, allPower=self.is_all_power(), allowSuperpower=self.superpower_enabled(), guidesRequireQuotes=quoted)
-        if fancy_answers and self.structured_answers_enabled():
+        if self.kind:
+            def fmt(text, answer=False):
+                return get_formatted_question_html(text, answer, True, False, False, guidesRequireQuotes=quoted)
+            output = special_questions.body_html(self, fmt, lambda t: fmt(t, True), lambda t: text_html)
+        elif fancy_answers and self.structured_answers_enabled():
             output = ('<div class="af-question"><p>' + text_html + '</p>'
                       + fancy_answer_html(self, self.tossup_answer, self.answer_structure()) + '</div>')
         else:
@@ -2227,6 +2309,12 @@ class Tossup (CoCreditMixin, models.Model):
         return output
 
     def is_valid(self):
+
+        if self.kind:
+            found = special_questions.problem(self)
+            if found:
+                raise InvalidTossup(found[0], found[1], self.question_number, reason=found[2])
+            return True
 
         if self.tossup_text == '':
             raise InvalidTossup('question', self.tossup_text, self.question_number,
@@ -2256,6 +2344,9 @@ class Tossup (CoCreditMixin, models.Model):
     def setup_search_fields(self, remove_unicode=True):
         self.search_question_content = search_text(self.tossup_text, remove_unicode)
         self.search_question_answers = search_text(self.tossup_answer, remove_unicode)
+        if self.kind:
+            self.search_question_content += ' ' + search_text(self.bonus_text, remove_unicode)
+            self.search_question_answers += ' ' + search_text(self.bonus_answer, remove_unicode)
 
     def get_question_set(self):
         try:
@@ -2296,7 +2387,13 @@ class Tossup (CoCreditMixin, models.Model):
         self.tossup_answer = strip_answer_from_answer_line(self.tossup_answer)
         self.tossup_text = repair_pg_anchors(collapse_nested_markup(self.tossup_text))
         self.tossup_answer = repair_pg_anchors(collapse_nested_markup(self.tossup_answer))
+        self.bonus_text = repair_pg_anchors(collapse_nested_markup(self.bonus_text))
+        self.bonus_answer = repair_pg_anchors(collapse_nested_markup(
+            strip_answer_from_answer_line(self.bonus_answer)))
         tossup_history = TossupHistory()
+        tossup_history.kind = self.kind
+        tossup_history.bonus_text = self.bonus_text
+        tossup_history.bonus_answer = self.bonus_answer
         tossup_history.tossup_text = self.tossup_text
         tossup_history.tossup_answer = self.tossup_answer
         tossup_history.question_type = self.question_type
@@ -2311,7 +2408,45 @@ class Tossup (CoCreditMixin, models.Model):
     def get_tossup_type(self):
         return get_tossup_type_from_question_type(self.question_type)
 
-class Bonus(CoCreditMixin, models.Model):
+class ExtraPartsMixin(object):
+    """Parts past the third, for lightning rounds. They are kept in the
+    ``extra_parts`` list and read and written as part4_text, part4_answer,
+    part4_difficulty, part5_text... like the first three, which are columns."""
+
+    def get_extra_part(self, n, name):
+        parts = self.extra_parts or []
+        return (parts[n - 4].get(name) or '') if n - 4 < len(parts) else ''
+
+    def set_extra_part(self, n, name, value):
+        # A new list: the old one may be another instance's, or a default
+        parts = [dict(p) for p in (self.extra_parts or [])]
+        while len(parts) < n - 3:
+            parts.append({'text': '', 'answer': '', 'difficulty': ''})
+        parts[n - 4][name] = value or ''
+        self.extra_parts = parts
+
+
+def _extra_part_property(n, name):
+    return property(lambda self: self.get_extra_part(n, name),
+                    lambda self, value: self.set_extra_part(n, name, value))
+
+
+for _n in range(4, special_questions.MAX_PARTS + 1):
+    for _name in ('text', 'answer', 'difficulty'):
+        setattr(ExtraPartsMixin, 'part{0}_{1}'.format(_n, _name), _extra_part_property(_n, _name))
+del _n, _name
+
+
+class Bonus(ExtraPartsMixin, CoCreditMixin, models.Model):
+    #: As on Tossup: `every` adds lightning rounds and single-part bonuses.
+    objects = OrdinaryManager()
+    every = models.Manager()
+
+    kind = models.CharField(max_length=10, blank=True, default='', db_index=True)
+    # A lightning round's title, and its parts from the fourth on.
+    title = models.CharField(max_length=200, blank=True, default='')
+    extra_parts = models.JSONField(blank=True, default=list)
+
     # SET_NULL: deleting a packet sends its questions back to unpacketized.
     packet = models.ForeignKey(Packet, on_delete=models.SET_NULL, null=True)
     question_set = models.ForeignKey(QuestionSet, on_delete=models.CASCADE)
@@ -2388,6 +2523,9 @@ class Bonus(CoCreditMixin, models.Model):
             char_count_ignores_pronunciation_guides = self.question_set.char_count_ignores_pronunciation_guides  
         
         quoted = self.guides_require_quotes()
+        if self.kind:
+            return sum(get_character_count(t, char_count_ignores_pronunciation_guides, quoted)
+                       for t in special_questions.prose(self))
         leadin_count = get_character_count(self.leadin, char_count_ignores_pronunciation_guides, quoted)
         part1_count = get_character_count(self.part1_text, char_count_ignores_pronunciation_guides, quoted)
         part2_count = get_character_count(self.part2_text, char_count_ignores_pronunciation_guides, quoted)
@@ -2401,7 +2539,9 @@ class Bonus(CoCreditMixin, models.Model):
             ignore = self.question_set.char_count_ignores_pronunciation_guides
         quoted = self.guides_require_quotes()
         out = []
-        for field in (self.leadin, self.part1_text, self.part2_text, self.part3_text):
+        fields = (special_questions.prose(self) if self.kind else
+                  (self.leadin, self.part1_text, self.part2_text, self.part3_text))
+        for field in fields:
             out.extend(get_char_count_exclusions(field, ignore, quoted))
         seen = set()
         deduped = []
@@ -2411,15 +2551,27 @@ class Bonus(CoCreditMixin, models.Model):
                 deduped.append(s)
         return deduped
 
+    def prose_fields(self):
+        """Every text and answer field this bonus has, by name."""
+        if self.kind:
+            return [f for f, _label in special_questions.text_fields(self)]
+        return ['leadin', 'part1_text', 'part1_answer', 'part2_text',
+                'part2_answer', 'part3_text', 'part3_answer']
+
     def save(self, *args, **kwargs):
-        for field in ('leadin', 'part1_text', 'part1_answer', 'part2_text',
-                      'part2_answer', 'part3_text', 'part3_answer'):
+        for field in self.prose_fields():
             setattr(self, field, tidy_format_edges(getattr(self, field)))
+        # part4_text and on are not columns; they are saved as their list
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None and self.kind:
+            columns = {f.name for f in self._meta.concrete_fields}
+            kwargs['update_fields'] = {f if f in columns else 'extra_parts' for f in update_fields}
         self.setup_search_fields()
         super(Bonus, self).save(*args, **kwargs)
 
     def __str__(self):
-        return '{0!s}...'.format(strip_markup(get_answer_no_formatting(self.part1_answer))[0:40])
+        name = self.title if self.kind and self.title else self.part1_answer
+        return '{0!s}...'.format(strip_markup(get_answer_no_formatting(name))[0:40])
 
     def to_json(self):
 
@@ -2434,9 +2586,15 @@ class Bonus(CoCreditMixin, models.Model):
             category_id = self.category.id
             category_name = str(DistributionEntry.objects.get(id=self.category.id))
 
-        return {'id': self.id,
+        special = {}
+        if self.kind:
+            special = {'kind': self.kind, 'title': self.title,
+                       'parts': [{'text': text, 'answer': answer}
+                                 for _label, text, answer in special_questions.pairs(self)]}
+        return {**special,
+                'id': self.id,
                 'packet': packet_id,
-                'leadin': self.leadin.strip(),
+                'leadin': (self.leadin or '').strip(),
                 'part1_text': self.part1_text,
                 'part1_answer': self.part1_answer,
                 'part2_text': self.part2_text,
@@ -2519,6 +2677,14 @@ class Bonus(CoCreditMixin, models.Model):
                                            guidesRequireQuotes=self.guides_require_quotes())
 
     def to_plain_text(self, include_category=False, include_character_count=False):
+        if self.kind:
+            output = special_questions.format_text(self) + "\n"
+            if (include_category and self.category is not None):
+                output = output + str(self.category) + "\n"
+            if (include_character_count):
+                output = output + str(self.character_count()) + "\n"
+            return output
+
         output = ''
 
         output = output + self.leadin + "\n"
@@ -2556,6 +2722,17 @@ class Bonus(CoCreditMixin, models.Model):
         quoted = self.guides_require_quotes()
         fancy = fancy_answers and self.structured_answers_enabled()
 
+        if self.kind:
+            def fmt(text, answer=False):
+                return get_formatted_question_html(text, answer, True, False, False, guidesRequireQuotes=quoted)
+            output = special_questions.body_html(self, fmt, lambda t: fmt(t, True))
+            if include_category and self.category is not None:
+                output += "<p><strong>Category:</strong> " + label_html(self.category) + "</p>"
+            if include_character_count:
+                # The set's bonus limit is for three-part bonuses.
+                output += "<p><strong>Character Count:</strong> " + str(self.character_count()) + "</p>"
+            return output
+
         if fancy:
             output = self._fancy_parts_html(quoted)
             if include_category and self.category is not None:
@@ -2591,6 +2768,12 @@ class Bonus(CoCreditMixin, models.Model):
 
     def is_valid(self):
 
+        if self.kind:
+            found = special_questions.problem(self)
+            if found:
+                raise InvalidBonus(found[0], found[1], self.question_number, reason=found[2])
+            return True
+
         if self.leadin == '':
             raise InvalidBonus('leadin', self.leadin, self.question_number,
                                reason='The leadin is empty.')
@@ -2624,6 +2807,13 @@ class Bonus(CoCreditMixin, models.Model):
         return True
 
     def setup_search_fields(self, remove_unicode=True):
+        if self.kind:
+            self.search_question_content = " ".join(
+                search_text(t, remove_unicode) for t in special_questions.prose(self))
+            self.search_question_answers = " ".join(
+                search_text(t, remove_unicode)
+                for t in [self.title] + special_questions.answers(self) if t)
+            return
         self.search_question_content = " ".join(
             search_text(t, remove_unicode)
             for t in (self.leadin, self.part1_text, self.part2_text, self.part3_text))
@@ -2669,11 +2859,13 @@ class Bonus(CoCreditMixin, models.Model):
         self.part1_answer = strip_answer_from_answer_line(self.part1_answer)
         self.part2_answer = strip_answer_from_answer_line(self.part2_answer)
         self.part3_answer = strip_answer_from_answer_line(self.part3_answer)
-        for field in ('leadin', 'part1_text', 'part1_answer', 'part2_text', 'part2_answer',
-                      'part3_text', 'part3_answer'):
+        for field in self.prose_fields():
             setattr(self, field, repair_pg_anchors(collapse_nested_markup(getattr(self, field))))
 
         bonus_history = BonusHistory()
+        bonus_history.kind = self.kind
+        bonus_history.title = self.title
+        bonus_history.extra_parts = self.extra_parts
         bonus_history.leadin = self.leadin
         bonus_history.part1_text = self.part1_text
         bonus_history.part1_answer = self.part1_answer
@@ -2693,6 +2885,9 @@ class Bonus(CoCreditMixin, models.Model):
         self.save()
 
 class TossupHistory(models.Model):
+    kind = models.CharField(max_length=10, blank=True, default='')
+    bonus_text = models.TextField(blank=True, default='')
+    bonus_answer = models.TextField(blank=True, default='')
     tossup_text = models.TextField()
     tossup_answer = models.TextField()
     changer = models.ForeignKey(Writer, on_delete=models.CASCADE)
@@ -2704,6 +2899,8 @@ class TossupHistory(models.Model):
         return '{0!s}...'.format(strip_markup(self.tossup_answer)[0:40]) #.decode('utf-8')
 
     def to_html(self):
+        if self.kind:
+            return special_questions.history_html(self)
         output = ''
         output = output + "<p>" + get_formatted_question_html(self.tossup_text, False, True, False, True) + "<br />"
         # "ANSWER:" the same as everywhere else the question is shown: without
@@ -2713,7 +2910,10 @@ class TossupHistory(models.Model):
         output = output + "Changed by " + label_html(self.changer) + " on " + str(self.change_date) + "</p>"
         return output
 
-class BonusHistory(models.Model):
+class BonusHistory(ExtraPartsMixin, models.Model):
+    kind = models.CharField(max_length=10, blank=True, default='')
+    title = models.CharField(max_length=200, blank=True, default='')
+    extra_parts = models.JSONField(blank=True, default=list)
     leadin = models.CharField(max_length=500, null=True)
     part1_text = models.TextField()
     part1_answer = models.TextField()
@@ -2730,6 +2930,8 @@ class BonusHistory(models.Model):
     question_type = models.ForeignKey(QuestionType, on_delete=models.CASCADE, null=True)
 
     def to_html(self):
+        if self.kind:
+            return special_questions.history_html(self)
         output = ''
         output = output + "<p>" + get_formatted_question_html(self.leadin, False, True, False, False) + "<br />"
         output = output + "[10" + self.part1_difficulty + "] " + get_formatted_question_html(self.part1_text, False, True, False, False) + "<br />"
@@ -2742,7 +2944,8 @@ class BonusHistory(models.Model):
         return output
 
     def __str__(self):
-        return '{0!s}...'.format(strip_markup(get_answer_no_formatting(self.leadin))[0:40])
+        name = (self.title or self.part1_answer) if self.kind else self.leadin
+        return '{0!s}...'.format(strip_markup(get_answer_no_formatting(name))[0:40])
 
 class Tag(models.Model):
 

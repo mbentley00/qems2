@@ -50,7 +50,7 @@ page that looked stale.
         {% if qset.question_table_random_order %}Shuffled order. {% endif %}
         <a href="/edit_question_set/{{ qset.id }}/#question-table">Columns and order</a>
     </p>
-    <p><a href="#bonuses">Jump to bonuses</a></p>
+    {% include "_jump_links.html" with here="tossups" %}
     <div id="tossups">
         <div class="panel header radius text-center"><strong>Tossups</strong></div>    
         <table class="tablesorter table-striped table-hover" id="category-tossup-table">
@@ -67,7 +67,7 @@ page that looked stale.
         </table>
     </div>
     
-    <p><a href="#tossups">Jump to tossups</a></p>
+    {% include "_jump_links.html" with here="bonuses" %}
     <div id="bonuses">
         <div class="panel header radius text-center"><strong>Bonuses</strong></div>
         <table class="tablesorter table-striped table-hover" id="category-bonus-table">
@@ -83,9 +83,9 @@ page that looked stale.
             </tbody>
         </table>
     </div>
+    {% include "_special_tables.html" with jump_links=1 %}
 
-    <p><a href="#tossups">Jump to tossups</a></p>
-    <p><a href="#bonuses">Jump to bonuses</a></p>
+    {% include "_jump_links.html" %}
 
 
 {% comment %}

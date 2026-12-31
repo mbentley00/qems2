@@ -56,6 +56,7 @@ words, and are buzzable. Only the parenthesized guide itself is non-word text.
 import html as _html
 import re as _re
 
+from . import special_questions
 from .utils import escape_unpaired_underscores, repair_pg_anchors, tidy_format_edges
 
 #: Value of the top-level ``version`` field on a YAPP2 packet. Minor bumps only
@@ -337,7 +338,8 @@ def tossup_to_yapp(tossup, number, version=1, tags=None):
 def bonus_to_yapp(bonus, number, version=1, tags=None):
     parts, answers, values, diffs = [], [], [], []
     a_parts, a_answers = [], []
-    for i in range(1, 4):
+    parts_in = special_questions.part_count(bonus) if getattr(bonus, 'kind', '') else 3
+    for i in range(1, parts_in + 1):
         text = getattr(bonus, 'part{0}_text'.format(i), '') or ''
         if not text.strip():
             continue
@@ -373,6 +375,28 @@ def bonus_to_yapp(bonus, number, version=1, tags=None):
         'parts': (parts, a_parts),
         'answers': (answers, a_answers),
     })
+
+
+#: Where each special question type goes in a packet. These are not YAPP fields;
+#: a reader that doesn't know them passes over them.
+SPECIAL_FIELDS = {'lightning': 'lightningRounds', 'related': 'relatedTossupBonuses',
+                  'single': 'singlePartBonuses'}
+
+
+def special_to_yapp(question, number, version=1, tags=None):
+    """A lightning round, related pair or single-part bonus: a YAPP bonus with
+    any number of parts and a title, or a YAPP tossup with its follow-up."""
+    if question.kind == 'related':
+        node = tossup_to_yapp(question, number, version=version, tags=tags)
+        node['bonus'] = {'part': qems_to_yapp_html(question.bonus_text or ''),
+                         'answer': qems_to_yapp_html(question.bonus_answer or '')}
+        return node
+    node = bonus_to_yapp(question, number, version=version, tags=tags)
+    if question.kind == 'lightning':
+        node['title'] = qems_to_yapp_html(question.title or '')
+        # The set decides what a part is worth, not the file
+        node.pop('values', None)
+    return node
 
 
 def interlaced_reading_order(tossup_count, bonus_count):
@@ -418,6 +442,9 @@ def packet_to_yapp(tossups, bonuses, version=1, name=None, interlace=False,
             return None
         return tag_names.get((kind, getattr(question, 'id', None)))
 
+    # The special types travel in arrays of their own: among the ordinary
+    # bonuses, a reader would pair a lightning round with a tossup.
+    tossups, bonuses, special = special_questions.split(tossups, bonuses)
     packet = {
         'tossups': [tossup_to_yapp(t, t.question_number or i, version=version,
                                    tags=_tags('tossup', t))
@@ -426,6 +453,10 @@ def packet_to_yapp(tossups, bonuses, version=1, name=None, interlace=False,
                                   tags=_tags('bonus', b))
                     for i, b in enumerate(bonuses, 1)],
     }
+    for kind, questions in special:
+        packet[SPECIAL_FIELDS[kind.key]] = [
+            special_to_yapp(q, q.question_number or i, version=version, tags=_tags(kind.base, q))
+            for i, q in enumerate(questions, 1)]
     if name:
         packet['name'] = name
     if version >= 2:

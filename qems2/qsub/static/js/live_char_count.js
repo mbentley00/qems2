@@ -43,7 +43,7 @@
             // In the unified bonus editor the per-part fields only catch up on
             // submit; pull the unified text down first or the count never moves.
             if (window.qemsSyncBonusUnified) { window.qemsSyncBonusUnified(); }
-            var data = { qset_id: qsetId, 'text[]': [] };
+            var data = { qset_id: qsetId, kind: $out.data('kind') || '', 'text[]': [] };
             ids.forEach(function (id) {
                 var $f = $(id);
                 if ($f.length) { data['text[]'].push($f.val() || ''); }

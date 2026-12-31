@@ -47,6 +47,12 @@ search_text(), so "García" and "Garcia" find the same questions.
         <span class="sf-sep" aria-hidden="true"></span>
         <label class="sf-chip"><input type="checkbox" id="id_models_0" name="models" value="qsub.tossup"{% if tossups_selected == "checked" %} checked{% endif %}>Tossups</label>
         <label class="sf-chip"><input type="checkbox" id="id_models_1" name="models" value="qsub.bonus"{% if bonuses_selected == "checked" %} checked{% endif %}>Bonuses</label>
+        {% if kind_choices %}
+        <input type="hidden" name="types_shown" value="1">
+        {% for c in kind_choices %}
+        <label class="sf-chip" data-kind="{{ c.kind.key }}"><input type="checkbox" name="models" value="qsub.{{ c.kind.key }}"{% if c.on %} checked{% endif %}>{{ c.kind.plural }}</label>
+        {% endfor %}
+        {% endif %}
         {% comment %}
         Searching the answer lines alone: the question is what has this set
         already asked about, where a match inside somebody's clue is noise.
@@ -63,6 +69,7 @@ whole-union list is what a search across every set gets.
 {% endcomment %}
 {{ categories_by_set|json_script:"search-categories-by-set" }}
 {{ all_categories|json_script:"search-categories-all" }}
+{% if kind_choices %}{{ kinds_by_set|json_script:"search-kinds-by-set" }}{% endif %}
 <script>
 $(function () {
     var bySet = JSON.parse(document.getElementById('search-categories-by-set').textContent);
@@ -77,13 +84,26 @@ $(function () {
         $cat.val($.inArray(chosen, list) >= 0 ? chosen : 'All');
     }
     $qset.on('change', repopulate);
+{% if kind_choices %}
+    // The special question types are only offered for a set that uses them.
+    var kinds = JSON.parse(document.getElementById('search-kinds-by-set').textContent);
+    function showKinds() {
+        var used = kinds[$qset.val()] || [];
+        $('.sf-chip[data-kind]').each(function () {
+            var on = used.indexOf($(this).data('kind')) >= 0;
+            $(this).toggle(on).find('input').prop('disabled', !on);
+        });
+    }
+    $qset.on('change', showKinds);
+    showKinds();
+{% endif %}
 });
 </script>
 
 {% if search_term and result %}
 <div class="sr-head">
     <h4 class="sr-title">{{ result|length }} result{{ result|length|pluralize }} for &ldquo;{{ search_term }}&rdquo;</h4>
-    <span class="sr-split">{{ tossup_count }} tossup{{ tossup_count|pluralize }} &middot; {{ bonus_count }} bonus{{ bonus_count|pluralize:"es" }}</span>
+    <span class="sr-split">{% for t in tally %}{{ t }}{% if not forloop.last %} &middot; {% endif %}{% endfor %}</span>
 </div>
 {% comment %}
 The set's own question-table columns, so a search looks like the category pages

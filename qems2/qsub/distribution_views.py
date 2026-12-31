@@ -13,6 +13,7 @@ from django.http import HttpResponseRedirect, HttpResponseNotAllowed
 from django.shortcuts import render, get_object_or_404
 
 from qems2.qsub import distribution_lines as dl
+from qems2.qsub import packet_structure, special_questions
 from qems2.qsub.models import QuestionSet, CategoryTag
 
 
@@ -350,6 +351,52 @@ def _member_sets(writer):
     return list(sets.distinct().order_by('name'))
 
 
+def _special_targets_from_post(post, qset, kinds):
+    """{kind key: {category: count}} for the sections the page had. The boxes name
+    their category, so one added or renamed meanwhile can't shift them."""
+    out = {}
+    for kind in kinds:
+        names = post.getlist('target_category_' + kind.key)
+        counts = post.getlist('target_count_' + kind.key)
+        if not names or len(names) != len(counts):
+            continue
+        out[kind.key] = {}
+        for name, raw in zip(names, counts):
+            raw = raw.strip()
+            if raw and not (raw.isdigit() and int(raw) <= 1000):
+                raise ValueError('{0}, {1}: "{2}" is not a whole number.'.format(kind.plural, name, raw))
+            out[kind.key][name[:200]] = int(raw or 0)
+    return out
+
+
+def _special_context(qset, post=None):
+    """The page's extra parts for a set with a custom structure or special types:
+    the table of counts by type, and a section for each special type. Nothing for
+    the ordinary set, which keeps the boxes along the top."""
+    sections = sorted(dl.special_sections(qset), key=lambda s: packet_structure.SLOTS.index(s['kind'].key))
+    if not sections and not qset.packet_structure:
+        return {}
+    post = post or {}
+    rows = []
+    for slot in packet_structure.used_slots(qset):
+        tiebreak, extra, per = packet_structure.FIELDS[slot]
+        # The two ordinary types keep the names their boxes have always had.
+        short = {'tossup': 'tu', 'bonus': 'bs'}.get(slot, slot)
+        rows.append({'slot': slot, 'name': {'tossup': 'Tossups', 'bonus': 'Bonuses'}.get(
+                         slot) or special_questions.BY_KEY[slot].plural,
+                     'per': getattr(qset, per), 'tiebreak_name': 'tiebreak_' + short,
+                     'extras_name': 'extras_' + short,
+                     'tiebreak': post.get('tiebreak_' + short, getattr(qset, tiebreak)),
+                     'extras': post.get('extras_' + short, getattr(qset, extra))})
+    if post:
+        for s in sections:
+            typed = dict(zip(post.getlist('target_category_' + s['kind'].key),
+                             post.getlist('target_count_' + s['kind'].key)))
+            for r in s['rows']:
+                r['count'] = typed.get(r['name'], r['count'])
+    return {'count_rows': rows, 'special_sections': sections}
+
+
 @login_required
 def set_distribution(request, qset_id):
     qset = get_object_or_404(QuestionSet, id=qset_id)
@@ -370,7 +417,13 @@ def set_distribution(request, qset_id):
             tb = _pair_fields(request.POST, 'tiebreak', (qset.tiebreak_tossups_per_packet,
                                                          qset.tiebreak_bonuses_per_packet))
             extras = _pair_fields(request.POST, 'extras', (qset.extra_tossups, qset.extra_bonuses))
-            if size[0] < 1 or (size[1] < 1 and not qset.tossups_only):
+            special = special_questions.enabled_kinds(qset)
+            packet_structure.read_counts(request.POST, qset, [k.key for k in special])
+            targets = _special_targets_from_post(request.POST, qset, special)
+            # A custom set's counts are its packet structure's to say.
+            if qset.packet_structure:
+                size = (qset.tossups_per_packet, qset.bonuses_per_packet)
+            elif size[0] < 1 or (size[1] < 1 and not qset.tossups_only):
                 raise ValueError('A packet needs at least one tossup and one bonus.')
         except ValueError as ex:
             errors.append(str(ex))
@@ -382,6 +435,7 @@ def set_distribution(request, qset_id):
             ctx.update({'form': {k: request.POST.get(k, '') for k in (
                 'size_tu', 'size_bs', 'tiebreak_tu', 'tiebreak_bs', 'extras_tu', 'extras_bs')},
                 'form_packets': request.POST.get('num_packets', '')})
+            ctx.update(_special_context(qset, request.POST))
             return render(request, 'set_distribution.html', ctx)
         with transaction.atomic():
             qset.num_packets = n
@@ -393,8 +447,11 @@ def set_distribution(request, qset_id):
                 qset.top_links_auto = request.POST.get('top_links_auto') != '0'
             qset.save(update_fields=['num_packets', 'tossups_per_packet', 'bonuses_per_packet',
                                      'tiebreak_tossups_per_packet', 'tiebreak_bonuses_per_packet',
-                                     'extra_tossups', 'extra_bonuses', 'top_links_auto'])
+                                     'extra_tossups', 'extra_bonuses', 'top_links_auto']
+                       + [f for k in special for f in (k.tiebreak_field, k.extra_field)])
             dl.apply_lines(qset, specs)
+            if targets:
+                dl.save_special_targets(qset, targets)
         cache.clear()
         messages.success(request, 'Distribution saved.')
         return HttpResponseRedirect('/set_distribution/{0}/'.format(qset.id))
@@ -406,6 +463,7 @@ def set_distribution(request, qset_id):
                          'tiebreak_bs': qset.tiebreak_bonuses_per_packet,
                          'extras_tu': qset.extra_tossups, 'extras_bs': qset.extra_bonuses},
                 'form_packets': qset.num_packets})
+    ctx.update(_special_context(qset))
     return render(request, 'set_distribution.html', ctx)
 
 
@@ -457,7 +515,7 @@ def set_distribution_paste(request, qset_id):
                                     'current distribution.')
         elif request.POST.get('action') == 'accept' and parsed['blocks']:
             # Never resize to a fraction: 20.5 used to save as 20.
-            if request.POST.get('resize') == '1' and parsed['mismatch'] and parsed['mismatch']['whole']:
+            if request.POST.get('resize') == '1' and not qset.packet_structure and parsed['mismatch'] and parsed['mismatch']['whole']:
                 qset.tossups_per_packet = int(parsed['total_tu'])
                 qset.bonuses_per_packet = int(parsed['total_bs'])
                 qset.save(update_fields=['tossups_per_packet', 'bonuses_per_packet'])

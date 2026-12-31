@@ -1,0 +1,38 @@
+{% comment %}
+One of the packet grid's tables. Include with `heading`, `qtype` (the slot type),
+`noun`, `rows`, and `per_packet` where questions past that number are tiebreakers.
+{% endcomment %}
+<h4>{{ heading }}</h4>
+<div class="grid-scroll">
+    <table class="packet-grid" data-qtype="{{ qtype }}" data-per-packet="{{ per_packet|default:0 }}">
+        <thead>
+            <tr>
+                <th class="num-col{% if by_category %} cat-col{% endif %}">{% if by_category %}Category{% else %}#{% endif %}</th>
+                {% for packet in packets %}
+                <th><a href="/edit_packet/{{ packet.id }}">{{ packet.packet_name }}</a> <a href="/view_packet/{{ packet.id }}/" title="Document view"><i class="fa fa-file-lines"></i></a>{% if not read_only %} <a href="#" class="randomize-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Randomize the order of this packet's questions"><i class="fa fa-shuffle"></i></a> <a href="#" class="clear-packet-btn" data-packet-id="{{ packet.id }}" data-packet-name="{{ packet.packet_name }}" title="Remove all questions from this packet"><i class="fa fa-eraser"></i></a>{% endif %}</th>
+                {% endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {% if by_category %}{% include "_packet_grid_category_rows.html" with rows=rows qtype=qtype %}{% else %}
+            {% for row in rows %}
+            <tr class="{% if per_packet and row.num > per_packet %}tiebreaker-row {% endif %}{% if row.spare %}spare-row{% endif %}">
+                {% if row.spare %}<td class="num-col" title="A spare row: place a question here to give a packet one more {{ noun }} than the rest">{% else %}<td class="num-col">{% endif %}{{ row.num }}{% if per_packet and row.num > per_packet %} (TB){% endif %}</td>
+                {% for cell in row.cells %}
+                <td class="grid-cell{% if cell.empty %} grid-cell-empty{% endif %}" data-qtype="{{ qtype }}" data-num="{{ row.num }}"{% if cell.plan %} data-plan="{{ cell.plan }}"{% endif %}>
+                    {% if cell.id %}
+                        <a href="{{ cell.edit_url }}" class="cell-answer" data-qid="{{ cell.id }}" target="_blank" rel="noopener">{% if cell.warnings %}<span class="cell-warn" title="{{ cell.warnings|join:'&#10;' }}">&#9888;</span>{% endif %}{{ cell.answer }}</a>
+                        <div class="cell-category">{{ cell.category }}{% if cell.edited %}<span class="cell-tag tag-edited" title="Edited">E</span>{% endif %}{% if cell.proofread %}<span class="cell-tag tag-proofread" title="Proofread">P</span>{% endif %}</div>{% if cell.tags %}<div class="cell-ctags">{% for n in cell.tags %}<span class="cell-ctag">{{ n }}</span>{% endfor %}</div>{% endif %}
+                        {% if not read_only %}<a href="#" class="swap-btn" title="Swap with a question from another packet">&#8644;</a><a href="#" class="unassign-btn" title="Remove from packet (unassign)">&#10005;</a>{% endif %}
+                    {% elif not read_only %}
+                        <a href="#" class="grid-add grid-fill" title="Find a question for this empty slot">+ place&hellip;</a>
+                        {% if cell.plan %}<div class="cell-plan" title="Planned by the packet template">{{ cell.plan }}</div>{% elif cell.removed_category %}<div class="cell-removed-cat" title="Category of the question last removed from this slot">was: {{ cell.removed_category }}</div>{% endif %}
+                    {% endif %}
+                </td>
+                {% endfor %}
+            </tr>
+            {% endfor %}
+            {% endif %}
+        </tbody>
+    </table>
+</div>

@@ -32,10 +32,11 @@ from itertools import combinations
 from django.db import transaction
 from django.db.models import Count
 
+from qems2.qsub import special_questions
 from qems2.qsub.models import (
     Bonus, CategoryComment, CategorySuperGroup, CategoryTag, Distribution, DistributionEntry,
     DistributionLine, DistributionLineItem, EditorTag, PacketizationEntry,
-    PerCategoryWriterSettings, QuestionSet, SetWideDistributionEntry,
+    PerCategoryWriterSettings, QuestionSet, SetWideDistributionEntry, SpecialTarget,
     TieBreakDistributionEntry, Tossup, Writer)
 
 ZERO = Decimal('0')
@@ -228,8 +229,8 @@ def give_set_own_distribution(qset):
                 max_tossups=e.max_tossups, max_bonuses=e.max_bonuses)
             moved[e.id] = ne.id
         for old_id, new_id in moved.items():
-            Tossup.objects.filter(question_set=qset, category_id=old_id).update(category_id=new_id)
-            Bonus.objects.filter(question_set=qset, category_id=old_id).update(category_id=new_id)
+            Tossup.every.filter(question_set=qset, category_id=old_id).update(category_id=new_id)
+            Bonus.every.filter(question_set=qset, category_id=old_id).update(category_id=new_id)
             SetWideDistributionEntry.objects.filter(
                 question_set=qset, dist_entry_id=old_id).update(dist_entry_id=new_id)
             TieBreakDistributionEntry.objects.filter(
@@ -526,8 +527,8 @@ def unused_categories(qset):
     and subject editors may still name them: see `attachments`."""
     entries = set_entries(qset)
     ids = [e.id for e in entries]
-    filed = set(Tossup.objects.filter(category_id__in=ids).values_list('category_id', flat=True))
-    filed |= set(Bonus.objects.filter(category_id__in=ids).values_list('category_id', flat=True))
+    filed = set(Tossup.every.filter(category_id__in=ids).values_list('category_id', flat=True))
+    filed |= set(Bonus.every.filter(category_id__in=ids).values_list('category_id', flat=True))
     covered = {c.lower() for line in qset.distribution_lines.all() for c in line.category_list()}
 
     def low(parts):
@@ -1112,13 +1113,74 @@ def copy_from_set(new_qset, src, scale_tags=True, copy_extras=False):
         new_qset.tiebreak_bonuses_per_packet = src.tiebreak_bonuses_per_packet
         new_qset.extra_tossups = src.extra_tossups
         new_qset.extra_bonuses = src.extra_bonuses
+        for kind in special_questions.enabled_kinds(new_qset):
+            for field in (kind.tiebreak_field, kind.extra_field):
+                setattr(new_qset, field, getattr(src, field))
     else:
         for spec in specs:
             spec['extra_tu'] = spec['extra_bs'] = None
             spec['tb_tu'] = spec['tb_bs'] = None
     new_qset.save()
     apply_lines(new_qset, specs)
+    copy_special_targets(new_qset, src)
     return copy_tags(new_qset, src, scale=scale_tags)
+
+
+def special_sections(qset):
+    """The Distribution page's section for each special question type the set has
+    on: each top-level category's target over the set and how many are written, and
+    how it shares in the set's tossups -- the line it is on and its part of that
+    line's count, for filling the targets in from them."""
+    kinds = special_questions.enabled_kinds(qset)
+    if not kinds:
+        return []
+    tops = top_level_names(qset)
+    spell = {t.lower(): t for t in tops}
+    share = {}
+    for i, line in enumerate(qset.distribution_lines.all()):
+        cats = [c.lower() for c in line.category_list()]
+        for c in cats:
+            share.setdefault(c, (i, 1.0 / len(cats)))
+    targets = {(t.kind, t.category.lower()): t.count for t in qset.special_targets.all()}
+    out = []
+    for kind in kinds:
+        written, elsewhere = {}, 0
+        for q in kind.questions(question_set=qset).select_related('category'):
+            top = entry_parts(q.category)[0].lower() if q.category_id else ''
+            if top in spell:
+                written[top] = written.get(top, 0) + 1
+            else:
+                elsewhere += 1
+        rows = [{'name': t, 'count': targets.get((kind.key, t.lower()), ''),
+                 'written': written.get(t.lower(), 0),
+                 'line': share.get(t.lower(), ('', 0))[0], 'share': share.get(t.lower(), ('', 0))[1]}
+                for t in tops]
+        required = kind.required(qset)
+        out.append({'kind': kind, 'rows': rows, 'required': required, 'uncategorized': elsewhere,
+                    'left': required - sum(r['count'] or 0 for r in rows)})
+    return out
+
+
+def save_special_targets(qset, wanted):
+    """Replace the targets of the kinds in `wanted`: {kind key: {category: count}}."""
+    qset.special_targets.filter(kind__in=list(wanted)).delete()
+    SpecialTarget.objects.bulk_create([
+        SpecialTarget(question_set=qset, kind=kind, category=category, count=count)
+        for kind, counts in wanted.items() for category, count in counts.items() if count])
+
+
+def copy_special_targets(new_qset, src):
+    """`src`'s category targets for the special types both sets have, scaled to the
+    new set's need."""
+    wanted = {}
+    for kind in special_questions.enabled_kinds(new_qset):
+        rows = [t for t in src.special_targets.all() if t.kind == kind.key]
+        total, need = kind.required(src), kind.required(new_qset)
+        if rows and total:
+            asked = sum(t.count for t in rows)
+            shares = largest_remainder(int(round(float(asked) * need / total)), [t.count for t in rows])
+            wanted[kind.key] = dict(zip([t.category for t in rows], shares))
+    save_special_targets(new_qset, wanted)
 
 
 # --------------------------------------------------------------------------
@@ -1862,7 +1924,7 @@ def _replaced_entries(qset, parsed):
         parts = tuple(p.lower() for p in entry_parts(e))
         if any(parts[:len(leaf)] == leaf for leaf in leaves):
             continue
-        out.append((e, Tossup.objects.filter(category=e).count() + Bonus.objects.filter(category=e).count()))
+        out.append((e, Tossup.every.filter(category=e).count() + Bonus.every.filter(category=e).count()))
     return out
 
 
@@ -1906,7 +1968,7 @@ def replace_from_paste(qset, parsed):
         for entry, n in _replaced_entries(qset, parsed):
             # Counted again here, across every set: a question moved to
             # another set can still be filed under this set's category.
-            if n or entry.tossup_set.exists() or entry.bonus_set.exists():
+            if n or Tossup.every.filter(category=entry).exists() or Bonus.every.filter(category=entry).exists():
                 continue
             entry.delete()
             deleted += 1

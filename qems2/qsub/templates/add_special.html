@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block header %}
+{% include "header.html" %}
+{% endblock %}
+
+{% block title %}Add {{ kind.label|lower }} - QEMS3{% endblock %}
+
+{% block content %}
+{% include "_discord_settings.html" %}
+
+<h3 class="page-header">Add a {{ kind.label|lower }}</h3>
+    {% if message %}
+        <div data-alert class="{{ message_class }}">{{ message }}</div>
+    {% endif %}
+<form action="" method="post" id="add-{{ kind.base }}{% if kind.base == 'tossup' %}s{% else %}es{% endif %}"{% if request.method == "POST" %} data-unsaved{% endif %}>
+    {% csrf_token %}
+    <a href="#" id="copy-for-discord-special" class="button small secondary" data-discord-two-step>Copy for Discord</a>
+    <p class="char-count-note">
+        Character count: <strong id="live-char-count" data-qset-id="{{ qset.id }}" data-kind="{{ kind.key }}" data-max="{% if kind.base == 'tossup' %}{{ qset.max_acf_tossup_length }}{% else %}0{% endif %}" data-fields="id_special_text">0</strong>{% if kind.base == 'tossup' %} / {{ qset.max_acf_tossup_length }}{% endif %}
+    </p>
+    <textarea name="special_text" id="id_special_text" data-kind="{{ kind.key }}" rows="16" class="unified-editor-textarea expanding" style="width:100%;">
+{{ special_text }}</textarea>
+    <div class="qmeta-fields">
+        <div class="qmeta-field"><label for="{{ form.category.id_for_label }}">Category</label>{{ form.category }}{{ form.category.errors }}</div>
+        <div class="qmeta-field"><label for="{{ form.author.id_for_label }}">Author</label>{{ form.author }}{{ form.author.errors }}</div>
+        <div class="qmeta-field"><label for="{{ form.author_text.id_for_label }}">Credit to (no account)</label>{{ form.author_text }}{{ form.author_text.errors }}</div>
+    </div>
+<div id="category-tag-checkboxes"></div>
+<script>
+// The category is chosen on this page, so the tags that go with it can only be
+// fetched once it is. Same partial as the edit pages, so what is ticked here
+// posts as category_tags and is saved by the same code.
+$(function () {
+    var $slot = $('#category-tag-checkboxes');
+    var $picker = $('#{{ form.category.auto_id }}');
+    if (!$slot.length || !$picker.length) { return; }
+    var pending = null;
+    function load() {
+        var id = $picker.val();
+        if (!id) { $slot.empty(); return; }
+        if (pending) { pending.abort(); }
+        pending = $.getJSON('/tags_for_category/{{ qset.id }}/', {category: id}, function (data) {
+            $slot.html((data && data.html) || '');
+        });
+    }
+    $picker.on('change', load);
+    // A category already chosen when the page opens (re-shown after an error,
+    // or an initial category) should show its tags straight away.
+    if ($picker.val()) { load(); }
+});
+</script>
+    <div style="display:none">{{ form.packet }}</div>
+    <input type="submit" id="submit-bonus" value="Submit" class="button primary right" title="Ctrl+S" data-ctrl-s />
+</form>
+{% include "_style_check_panel.html" with question_type=kind.base qset_id=qset.id %}
+<script src="{% static 'js/live_char_count.js' %}?v=3"></script>
+
+{% endblock %}

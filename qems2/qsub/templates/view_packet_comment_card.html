@@ -1,7 +1,7 @@
 {% if q.comments %}
 <div class="doc-comment-card" data-for="q-{{ q.qtype }}-{{ q.id }}"
      data-qtype="{{ q.qtype }}" data-qid="{{ q.id }}">
-    <div class="doc-comment-target">{% if q.qtype == 'tossup' %}Tossup{% else %}Bonus{% endif %} {{ q.number }}</div>
+    <div class="doc-comment-target">{{ q.label }} {{ q.number }}</div>
     {% for c in q.comments %}
     <div class="doc-comment doc-comment-top{% if c.anchored %} doc-comment-anchored{% endif %}{% if c.resolved %} doc-comment-resolved{% endif %}"
          data-comment-id="{{ c.id }}"{% if c.anchored %}

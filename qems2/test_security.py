@@ -230,7 +230,9 @@ class QuestionRightsTests(SecurityBase):
         self._as(self.editor)
         self.client.post(url, post)
         self.tu.refresh_from_db()
-        self.assertEqual((self.tu.locked, self.tu.edited, self.tu.packet_id), (True, True, packet.id))
+        # The edit page places nobody's question: only the grid and the bulk tools do,
+        # and they number it.
+        self.assertEqual((self.tu.locked, self.tu.edited, self.tu.packet_id), (True, True, None))
 
 
 class SetRightsTests(SecurityBase):

@@ -65,7 +65,21 @@ $(document).on('click', '.af-toggle-all', function (e) {
     {% endfor %}
     {% endif %}
 
-    {% if not tossups and not bonuses %}
+    {% for section in special_sections %}
+    <h4>{{ section.kind.plural }}</h4>
+    {% for q in section.items %}
+    <div class="cat-doc-question">
+        <div class="cat-doc-meta">
+            <a href="{{ q.edit_url }}">{{ q.packet }}{% if q.number %} #{{ q.number }}{% endif %}</a>
+            <span class="cat-doc-cat">{{ q.category }}</span>
+            {% if q.author %}<span class="cat-doc-author">{{ q.author }}</span>{% endif %}
+        </div>
+        <div class="cat-doc-text">{{ q.html|safe }}</div>
+    </div>
+    {% endfor %}
+    {% endfor %}
+
+    {% if not count %}
     <div class="alert-box info">No questions in this category yet.</div>
     {% endif %}
 </div>

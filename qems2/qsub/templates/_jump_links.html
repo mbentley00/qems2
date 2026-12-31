@@ -1,0 +1,10 @@
+{% comment %}
+Links to the question tables of a page that lists every type.
+Context: special_tables (from views._special_tables); `here`, the id of the
+table these sit above, which needs no link to itself.
+{% endcomment %}
+<p class="jump-links">
+    {% if here != "tossups" %}<a href="#tossups">Jump to tossups</a>{% endif %}
+    {% if here != "bonuses" %}<a href="#bonuses">Jump to bonuses</a>{% endif %}
+    {% for t in special_tables %}{% if here != t.kind.key %}<a href="#special-{{ t.kind.key }}">Jump to {{ t.kind.plural|lower }}</a> {% endif %}{% endfor %}
+</p>

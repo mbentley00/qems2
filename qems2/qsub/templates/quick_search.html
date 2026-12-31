@@ -63,6 +63,9 @@
         <div class="small-12 columns" style="padding-top:0.4rem;">
             <label style="display:inline-block; margin-right:1em;"><input type="checkbox" class="qs-type" value="tossup" checked autocomplete="off"> Tossups</label>
             <label style="display:inline-block;"><input type="checkbox" class="qs-type" value="bonus" checked autocomplete="off"> Bonuses</label>
+            {% for c in kind_choices %}
+            <label style="display:inline-block; margin-left:1em;"><input type="checkbox" class="qs-type" value="{{ c.kind.key }}" checked autocomplete="off"> {{ c.kind.plural }}</label>
+            {% endfor %}
         </div>
     </div>
 </div>
@@ -91,7 +94,8 @@ $(function () {
             category: $('#qs-category').val(),
             packet: $('#qs-packet').val(),
             writer: $('#qs-writer').val(),
-            types: types
+            types: types{% if kind_choices %},
+            types_shown: 1{% endif %}
         };
     }
 
@@ -109,7 +113,7 @@ $(function () {
     function run() {
         var p = currentParams();
         if (!p.types.length) {
-            $results.empty(); $status.text('Select at least one of Tossups / Bonuses.'); return;
+            $results.empty(); $status.text('Select at least one question type.'); return;
         }
         var seq = ++reqSeq;
         if (lastInFlight) { lastInFlight.abort(); }
@@ -134,7 +138,7 @@ $(function () {
         rows.forEach(function (r) {
             var $row = $('<div class="qs-result panel">');
             var badge = '<span class="label ' + (r.type === 'tossup' ? 'secondary' : 'info')
-                + '" style="text-transform:capitalize;">' + r.type + '</span>';
+                + '">' + esc(r.label) + '</span>';
             var meta = '<span class="qs-meta">' + esc(r.location)
                 + (r.category ? ' · ' + esc(r.category) : '')
                 + (r.author ? ' · ' + esc(r.author) : '') + '</span>';

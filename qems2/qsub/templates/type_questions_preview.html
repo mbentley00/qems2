@@ -49,6 +49,12 @@
             {% endfor %}
             {% endif %}
 
+            {% for error in special_errors %}
+            <div class="alert alert-danger">
+                {{ error }}
+            </div>
+            {% endfor %}
+
             {% if category_errors %}
             <div class="alert-box warning" id="tq-category-warning">
                 <strong>Some questions have no category.</strong> Pick one on each question marked
@@ -106,6 +112,24 @@
                 <input type="hidden" name="bonus-difficulty3-{{ forloop.counter0 }}" value="{{ bonus.part3_difficulty|force_escape }}">
 
                 {% endfor %}
+
+            {% if specials %}
+            <h4>Submitted Special Questions</h4>
+                {% for q in specials %}
+                <p><strong>{{ q|kind_label }}</strong>{% if q.part_note %} <span class="label warning">{{ q.part_note }}</span>{% endif %}
+                    {% if q.category %}&#123;{{ q.category }}&#125;{% else %}<span class="label alert">no category</span>
+                    {% include "_tq_category_picker.html" with prefix="special" idx=forloop.counter0 %}{% endif %}</p>
+                {{ q|bonus_html }}
+                <div class="tq-tags" data-tags-for="special-tags-{{ forloop.counter0 }}" data-name="{{ q|kind_label }}">
+                    {% include "_tq_tag_chips.html" with tag_choices=q.tag_choices prefix="special" idx=forloop.counter0 %}
+                </div>
+                {% include "_preview_checks.html" with issues=q.style_issues dups=q.dup_matches repeats=q.batch_repeats %}
+                <input type="hidden" name="special-kind-{{ forloop.counter0 }}" value="{{ q.kind }}">
+                <input type="hidden" name="special-text-{{ forloop.counter0 }}" value="{{ q.special_text|force_escape }}">
+                {% if q.category %}<input type="hidden" name="special-category-{{ forloop.counter0 }}" value="{{ q.category|force_escape }}">{% endif %}
+                {% endfor %}
+            <input type="hidden" name="num-specials" value="{{ specials|length }}" />
+            {% endif %}
 
             <input type="hidden" name="num-tossups" value="{{ tossups|length }}" />
             <input type="hidden" name="num-bonuses" value="{{ bonuses|length }}" />
@@ -171,6 +195,7 @@ $(function () {
             if ($slot.find('input[type=checkbox]:checked').length) { return; }
             var field = $slot.data('tags-for') || '';
             var m = /^(tossup|bonus)-tags-(\d+)$/.exec(field);
+            if ($slot.data('name')) { untagged.push($slot.data('name')); }
             if (m) { untagged.push(m[1].charAt(0).toUpperCase() + m[1].slice(1) + ' ' + (+m[2] + 1)); }
         });
         if (!untagged.length) { return true; }

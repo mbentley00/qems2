@@ -334,6 +334,13 @@ $(function () {
                 'title="Start a bonus: the &quot;For 10 points each:&quot; line, three [10] parts ' +
                 'and an ANSWER line for each. Added at the end of the box, with the caret where ' +
                 'the leadin goes.">Bonus skeleton</a>');
+            // One more for each special question type the set uses.
+            var skeletons = document.getElementById('question-skeletons');
+            JSON.parse(skeletons ? skeletons.textContent : '[]').forEach(function (s) {
+                $('<a href="#" class="rich-editor-btn rich-editor-skel" data-cmd="skeleton"></a>')
+                    .text(s.label).attr({'data-text': s.text, title: 'Start a ' + s.label.toLowerCase()})
+                    .insertBefore($toolbar.find('.rich-editor-qb'));
+            });
         }
         var $editor = $('<div class="rich-editor" contenteditable="true" spellcheck="true"></div>');
         // Only the big bulk "type questions" box gets the extra-tall sizing.
@@ -936,7 +943,7 @@ $(function () {
                     lines[at] = (line.replace(/\s+$/, '') + ' ' + marked).trim();
                 } else {
                     var lead = line.match(
-                        /^\s*(?:\[\d+[emh]?\]\s*|\d+\.\s+)?(?:\\N[\s\S]*?\\N\s*)*/i)[0];
+                        /^\s*(?:\[\d+[emh]?\]\s*|\d+[emh]?\.\s+|bonus:\s*)?(?:\\N[\s\S]*?\\N\s*)*/i)[0];
                     lines[at] = (lead && !/\s$/.test(lead) ? lead + ' ' : lead) +
                         marked + ' ' + line.slice(lead.length);
                 }
@@ -992,16 +999,16 @@ $(function () {
         // Written through the textarea and rebuilt from it (rather than
         // inserted into the editor) so the editor keeps one <div> per line,
         // which is how the category-tag button finds the line the caret is on.
-        function insertBonusSkeleton() {
+        function insertSkeleton(skeleton) {
             syncDown();
             var text = String($ta.val() || '').replace(/\s+$/, '');
             // A blank line off the last question, the way questions are spaced
             // when they're typed by hand. (The parser ignores blank lines.)
             var lines = (text ? text.split('\n').concat(['']) : [])
-                .concat(BONUS_SKELETON);
+                .concat(skeleton);
             $ta.val(lines.join('\n'));
             resyncUp();
-            caretAtLineStart(lines.length - BONUS_SKELETON.length);
+            caretAtLineStart(lines.length - skeleton.length);
             updatePlaceholder();
             // The character-count panel listens for this.
             $editor.trigger('input');
@@ -1062,7 +1069,7 @@ $(function () {
                 // None of these is a formatting state: PG auto and the bonus
                 // skeleton are one-shot actions, and the symbols button is lit
                 // while its panel is open.
-                if (cmd === 'pgauto' || cmd === 'symbols' || cmd === 'bonusskel') { return; }
+                if (cmd === 'pgauto' || cmd === 'symbols' || cmd === 'bonusskel' || cmd === 'skeleton') { return; }
                 var active;
                 if (cmd === 'pgtarget') {
                     // Pressed while the caret is inside a mark, so it reads as a
@@ -1196,7 +1203,11 @@ $(function () {
                 return;
             }
             if (cmd === 'bonusskel') {
-                insertBonusSkeleton();
+                insertSkeleton(BONUS_SKELETON);
+                return;
+            }
+            if (cmd === 'skeleton') {
+                insertSkeleton(String($(this).attr('data-text')).split('\n'));
                 return;
             }
             // With nothing selected to mark and no note to unmark, Note offers
@@ -1554,6 +1565,28 @@ $(function () {
     // Type Questions page: one big line-oriented box
     $('#id_questions').each(function () {
         enhance(this, true);
+    });
+
+    // A lightning round, related pair or single-part bonus is one box: its
+    // title, leadin, numbers and ANSWER: lines are typed text the save reads.
+    $('#id_special_text').each(function () {
+        var kind = this.getAttribute('data-kind');
+        enhance(this, true, {wholeBonus: true, showsPower: kind === 'related',
+                             editorClass: 'rich-editor-multiline'});
+        if (kind !== 'lightning') { return; }
+        // The first two lines are the title and the leadin; say so while they
+        // are empty. An attribute the stylesheet draws, never part of the text.
+        var editor = registry.id_special_text && $(this).closest('form').find('.rich-editor')[0];
+        if (!editor) { return; }
+        var mark = function () {
+            $.each(editor.children, function (i) {
+                var hint = i < 2 && !$.trim(this.textContent) ? ['Title', 'Leadin'][i] : '';
+                if (hint) { this.setAttribute('data-hint', hint); }
+                else { this.removeAttribute('data-hint'); }
+            });
+        };
+        $(editor).on('input', mark);
+        mark();
     });
 
     // The unified bonus editor is a whole-bonus rich-text box (multiline).

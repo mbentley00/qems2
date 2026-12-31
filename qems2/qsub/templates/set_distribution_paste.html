@@ -144,7 +144,8 @@
         <div class="alert-box warning sp-alert sp-mismatch">
             <p>These categories add up to <strong>{{ parsed.mismatch.pasted }}</strong> per packet, but a packet in this
                 set is <strong>{{ parsed.mismatch.set }}</strong>.</p>
-            {% if parsed.mismatch.whole %}
+            {% if parsed.mismatch.whole and qset.packet_structure %}
+            {% elif parsed.mismatch.whole %}
             <label class="sp-option"><input type="radio" name="resize" value="1">
                 <span>Change the set to {{ parsed.mismatch.pasted }} per packet</span></label>
             <label class="sp-option"><input type="radio" name="resize" value="0" checked>

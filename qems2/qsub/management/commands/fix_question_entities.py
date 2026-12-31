@@ -29,11 +29,11 @@ _REPLACEMENTS = [
 ]
 
 _FIELDS = {
-    Tossup: ['tossup_text', 'tossup_answer'],
-    TossupHistory: ['tossup_text', 'tossup_answer'],
-    Bonus: ['leadin', 'part1_text', 'part1_answer', 'part2_text', 'part2_answer',
+    Tossup: ['tossup_text', 'tossup_answer', 'bonus_text', 'bonus_answer'],
+    TossupHistory: ['tossup_text', 'tossup_answer', 'bonus_text', 'bonus_answer'],
+    Bonus: ['title', 'leadin', 'part1_text', 'part1_answer', 'part2_text', 'part2_answer',
             'part3_text', 'part3_answer'],
-    BonusHistory: ['leadin', 'part1_text', 'part1_answer', 'part2_text', 'part2_answer',
+    BonusHistory: ['title', 'leadin', 'part1_text', 'part1_answer', 'part2_text', 'part2_answer',
                    'part3_text', 'part3_answer'],
 }
 
@@ -61,7 +61,7 @@ class Command(BaseCommand):
         set_id = options['set']
 
         for model, fields in _FIELDS.items():
-            qs = model.objects.all()
+            qs = model._base_manager.all()
             # History rows have no question_set; filter via the live question.
             if set_id is not None and hasattr(model, 'question_set'):
                 qs = qs.filter(question_set_id=set_id)
@@ -85,7 +85,7 @@ class Command(BaseCommand):
             # Update only the text fields, in batches, to skip save() signals
             # (search reindex, notification emails).
             for i in range(0, len(changed_rows), 500):
-                model.objects.bulk_update(changed_rows[i:i + 500], fields)
+                model._base_manager.bulk_update(changed_rows[i:i + 500], fields)
             self.stdout.write('{0}: fixed {1} row(s)'.format(label, len(changed_rows)))
 
         self.stdout.write('Done.')

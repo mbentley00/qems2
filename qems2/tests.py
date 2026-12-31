@@ -8607,7 +8607,7 @@ class PacketTiebreakerVisibilityTests(TestCase):
         # would return 3 and collide with the tiebreaker; max+1 returns 4.
         self._tu('one', 1)
         self._tu('tb', 3)
-        self.assertEqual(_next_question_number(Tossup, self.p1.id), 4)
+        self.assertEqual(_next_question_number('tossup', self.p1.id), 4)
 
     def test_grid_surfaces_duplicate_numbered_question(self):
         # Two questions share (packet, number) — the grid must show BOTH: one in

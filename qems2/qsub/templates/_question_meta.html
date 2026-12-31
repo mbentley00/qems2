@@ -74,12 +74,13 @@ Include with `q` (the tossup or bonus) and `qtype`; uses the page's `form`,
             </div>
         </div>
         {% if q %}
-        {% if qtype == "tossup" %}
+        {% if q.kind %}
+        {% elif qtype == "tossup" %}
         <a href="/convert_tossup/{{ q.id }}" class="qmeta-btn convert_tossup" value="{{ q.id }}" qset-id="{{ qset.id }}" target-type="ACF-style bonus" title="Convert this tossup into an ACF-style bonus">Bonusify</a>
         {% else %}
         <a href="/convert_bonus/{{ q.id }}" class="qmeta-btn convert_bonus" value="{{ q.id }}" qset-id="{{ qset.id }}" target-type="ACF-style tossup" title="Convert this bonus into an ACF-style tossup">Tossupify</a>
         {% endif %}
-        {% if role == "editor" %}<a href="#" class="qmeta-btn edit-swap-btn" data-qtype="{{ qtype }}" data-qid="{{ q.id }}" data-packet="{{ q.packet.id }}" data-num="{{ q.question_number }}">Swap packets</a>{% endif %}
+        {% if role == "editor" %}<a href="#" class="qmeta-btn edit-swap-btn" data-qtype="{{ q.kind|default:qtype }}" data-qid="{{ q.id }}" data-packet="{{ q.packet.id }}" data-num="{{ q.question_number }}">Swap packets</a>{% endif %}
         {% if role == "editor" %}
         {% comment %}
         Choosing where it goes happens here; the move page then only has to

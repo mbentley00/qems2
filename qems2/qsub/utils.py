@@ -249,6 +249,10 @@ def preview_html(html, limit=81):
 
 
 def get_formatted_question_html_for_bonus_answers(bonus):
+    if getattr(bonus, 'kind', ''):
+        from .special_questions import answers
+        return ''.join(get_formatted_question_html(a[0:80], True, True, False, False) + '<br />'
+                       for a in answers(bonus))
     return get_formatted_question_html(bonus.part1_answer[0:80], True, True, False, False) + '<br />' + get_formatted_question_html(bonus.part2_answer[0:80], True, True, False, False) + '<br />' + get_formatted_question_html(bonus.part3_answer[0:80], True, True, False, False) + '<br />'
 
 # A tossup is "all power" when its whole stem is inside the 15-point power

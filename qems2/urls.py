@@ -6,6 +6,7 @@ from qems2.qsub.api import api_ping, api_buzzes, api_bonus_results, api_comments
 from qems2.qsub import distribution_views
 from qems2.qsub import news_views
 from qems2.qsub import category_merge_views
+from qems2.qsub.special_question_views import add_special
 from qems2.qsub import full_export_views
 from qems2.qsub import mobile_writer_views as mwv
 from qems2.qsub import usage
@@ -150,6 +151,8 @@ urlpatterns = [
     re_path(r'^add_bonuses/(?P<qset_id>[0-9]+)/(?P<bonus_type>.+)/(?P<packet_id>[0-9]+)/$', add_bonuses),
     re_path(r'^edit_bonus/(?P<bonus_id>[0-9]+)/$', edit_bonus),
     re_path(r'^delete_bonus/$', delete_bonus),
+    re_path(r'^add_special/(?P<qset_id>[0-9]+)/(?P<kind>[a-z]+)/$', add_special),
+    re_path(r'^add_special/(?P<qset_id>[0-9]+)/(?P<kind>[a-z]+)/(?P<packet_id>[0-9]+)/$', add_special),
     re_path(r'^add_packets/(?P<qset_id>[0-9]+)/$', add_packets),
     re_path(r'^add_packet/(?P<qset_id>[0-9]+)/$', add_packet),
     re_path(r'^edit_packet/(?P<packet_id>[0-9]+)/$', edit_packet),
@@ -220,6 +223,7 @@ urlpatterns = [
     re_path(r'^m/write/(?P<qset_id>[0-9]+)/check/$', mwv.writer_check),
     re_path(r'^m/write/(?P<qset_id>[0-9]+)/save/$', mwv.writer_save),
     # The per-packet distribution (distribution_views.py).
+    re_path(r'^packet_structure/(?P<qset_id>[0-9]+)/$', edit_packet_structure),
     re_path(r'^set_distribution/(?P<qset_id>[0-9]+)/$', distribution_views.set_distribution),
     re_path(r'^set_distribution/(?P<qset_id>[0-9]+)/paste/$', distribution_views.set_distribution_paste),
     re_path(r'^set_distribution/(?P<qset_id>[0-9]+)/tags/$', distribution_views.set_distribution_tags),

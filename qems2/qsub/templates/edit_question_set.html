@@ -77,6 +77,7 @@
             <div class="set-written-summary">
                 <span><strong>{{ tu_written }}</strong> of {{ total_tu_req }} tossups written</span>
                 {% if not qset.tossups_only %}<span><strong>{{ bs_written }}</strong> of {{ total_bs_req }} bonuses written</span>{% endif %}
+                {% for p in special_progress %}<span><strong>{{ p.written }}</strong>{% if p.required %} of {{ p.required }}{% endif %} {{ p.kind.plural|lower }} written</span>{% endfor %}
                 <a href="/questions_remaining/{{ qset.id }}">{{ tu_needed }} tossup{{ tu_needed|pluralize }}{% if not qset.tossups_only %} and {{ bs_needed }} bonus{{ bs_needed|pluralize:"es" }}{% endif %} still needed</a>
             </div>
             <a href="/category_overview/{{ qset.id }}">Category Overview</a> &middot; <a href="/category_tags/{{ qset.id }}">Category Tags</a>
@@ -540,8 +541,13 @@
                     <span>Pronunciation guides in quotes: (&ldquo;DID-er-OW&rdquo;)</span></label>
                 <label class="set-info-check">{{ form.guides_require_quotes }}
                     <span>Only quoted parentheses are pronunciation guides</span></label>
+                {% if qset.packet_structure %}
+                <a class="set-info-link" href="/packet_structure/{{ qset.id }}/">Packet structure</a>
+                {% else %}
                 <label class="set-info-check">{{ form.tossups_only }}
                     <span>Tossups only</span></label>
+                <a class="set-info-link" href="/packet_structure/{{ qset.id }}/">Packet structure</a>
+                {% endif %}
                 <label class="set-info-check">{{ form.enable_superpower }}
                     <span>Superpowers <code>(+)</code></span></label>
                 <label class="set-info-check">{{ form.structured_answers }}
@@ -897,6 +903,7 @@
                     <th>Email</th>                    
                     <th>Tossups Written</th>
                     <th>Bonuses Written</th>
+                    {% for p in special_progress %}<th>{{ p.kind.plural }} Written</th>{% endfor %}
                     <th>% of Set Written</th>
                     <th>Categories / Tags</th>
                     <th>Actions</th>
@@ -930,6 +937,7 @@
                     <td>{{ writer.writer.user.email|break_before_at }}</td>
                     <td>{{ writer.tu_written }}</td>
                     <td>{{ writer.bonus_written }}</td>
+                    {% for n in writer.special_written %}<td>{{ n }}</td>{% endfor %}
                     <td>{{ writer.question_percent|floatformat }}%</td>
                     <td class="editor-tags-cell" data-editor-id="{{ writer.writer.id }}">
                     {% if writer.writer.user.username == qset.owner.user.username or writer.writer in qset.co_owners.all or writer.writer in editors %}
@@ -986,7 +994,7 @@
     </div>
     <div class="content" id="questions">
 
-            <p><a href="#bonuses">Jump to bonuses</a></p>
+            {% include "_jump_links.html" with here="tossups" %}
             <div id="tossups">
                 <div class="panel header radius text-center"><strong>Tossups</strong></div>
                 <table class="tablesorter table-striped table-hover" id="tossup-table">
@@ -1028,7 +1036,7 @@
                     </tbody>
                 </table>
             </div>
-            <p><a href="#tossups">Jump to tossups</a></p>        
+            {% include "_jump_links.html" with here="bonuses" %}        
             <div id="bonuses">
                 {% if not qset.tossups_only or qset.bonus_set.exists %}
                 {% if qset.tossups_only %}<div class="alert-box warning">This set is tossup-only, but these bonuses still appear in packets and exports.</div>{% endif %}
@@ -1077,8 +1085,8 @@
                 </table>
                 {% endif %}
             </div>        
-            <p><a href="#tossups">Jump to tossups</a></p>
-            <p><a href="#bonuses">Jump to bonuses</a></p>
+            {% include "_special_tables.html" with jump_links=1 %}
+            {% include "_jump_links.html" %}
 
             {% get_comment_count for qset as comment_count %}
             {% if comment_count > 0 or role == "editor" %}

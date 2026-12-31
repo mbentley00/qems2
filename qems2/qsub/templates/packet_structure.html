@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block header %}
+{% include "header.html" %}
+{% endblock %}
+
+{% block title %}Packet structure - {{ qset.name }} - QEMS3{% endblock %}
+
+{% block content %}
+<h3 class="page-header">Packet structure</h3>
+{% if error %}<div class="alert-box alert">{{ error }}</div>{% endif %}
+
+<form action="" method="post" class="cqs-form">
+    {% csrf_token %}
+    {% if moving %}
+    <div class="alert-box warning ps-confirm">
+        <span>{{ moving }} question{{ moving|pluralize }} no longer fit{{ moving|pluralize:"s," }} and will move to unpacketized.</span>
+        <button type="submit" name="confirm_move" value="1" class="button small">Save and move {{ moving|pluralize:"it,them" }}</button>
+    </div>
+    {% endif %}
+    {% include "_tournament_type.html" %}
+
+    <div class="cqs-card" data-structure="plain">
+        <div class="cqs-field">
+            <span class="cqs-label" id="ps-size-label">Each packet</span>
+            <div class="cqs-pair" role="group" aria-labelledby="ps-size-label">
+                <label><input type="number" min="1" name="packet_size_tu" value="{{ size.tu }}" required> tossups</label>
+                <label><input type="number" min="0" name="packet_size_bs" value="{{ size.bs }}"> bonuses</label>
+            </div>
+        </div>
+    </div>
+
+    {% include "_packet_structure.html" %}
+
+    <div class="cqs-actions">
+        <a href="/edit_question_set/{{ qset.id }}/" class="button secondary">Cancel</a>
+        <button type="submit" class="button primary">Save</button>
+    </div>
+</form>
+{% include "_cqs_style.html" %}
+<style>
+.ps-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.ps-confirm .button { margin: 0; }
+</style>
+{% endblock %}

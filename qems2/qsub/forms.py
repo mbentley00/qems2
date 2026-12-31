@@ -119,7 +119,11 @@ class QuestionSetForm(forms.ModelForm):
                    # here, so a settings save used to wipe it.
                    'disabled_style_rules',
                    # Who the head editors are is a role, set on the Writers tab.
-                   'head_editors']
+                   'head_editors',
+                   # What a packet holds is the packet structure page's.
+                   'packet_structure', 'lightning_parts']
+        exclude += [f for k in special_questions.KINDS for f in (
+            k.enabled_field, k.per_packet_field, k.tiebreak_field, k.extra_field)]
 
     def clean_question_table_columns(self):
         """Only keys the model knows, in its own order. The value is a list the
@@ -194,6 +198,9 @@ class QuestionSetForm(forms.ModelForm):
         # hold: the set's own guides would read as plain text.
         if 'pg_quotes' in self.fields and not cleaned.get('pg_quotes', True):
             cleaned['guides_require_quotes'] = False
+        # A custom set's own structure says whether it has bonuses.
+        if self.instance.packet_structure:
+            cleaned['tossups_only'] = self.instance.tossups_only
         return cleaned
 
     def clean_head_edit_status(self):
@@ -302,6 +309,8 @@ class TossupForm(forms.ModelForm):
                    'head_edited', 'head_editor', 'head_edited_date',
                    'created_date', 'last_changed_date', 'all_power',
                    'tossup_answer_structure', 'co_authors', 'co_editors',
+                   # Set by special_questions, never from a form
+                   'kind', 'bonus_text', 'bonus_answer',
                    # Worked out from the text on save.
                    'has_power', 'has_superpower']
 
@@ -361,6 +370,9 @@ class TossupForm(forms.ModelForm):
                     extras = packets.filter(packet_name=EXTRAS_PACKET_NAME).first()
                     if extras:
                         self.fields['packet'].initial = extras.pk
+                # The edit page only carries the packet along. Saving a page opened
+                # before the question was moved would put it back, with no number.
+                self.fields['packet'].disabled = bool(self.instance and self.instance.pk)
 
             except QuestionSet.DoesNotExist:
                 print('Non-existent question set!')
@@ -397,7 +409,9 @@ class BonusForm(forms.ModelForm):
                    'head_edited', 'head_editor', 'head_edited_date',
                    'created_date', 'last_changed_date',
                    'part1_answer_structure', 'part2_answer_structure', 'part3_answer_structure',
-                   'co_authors', 'co_editors']
+                   'co_authors', 'co_editors',
+                   # Set by special_questions, never from a form
+                   'kind', 'title', 'extra_parts']
 
     def __init__(self, *args, **kwargs):
         qset_id = kwargs.pop('qset_id', None)
@@ -462,6 +476,9 @@ class BonusForm(forms.ModelForm):
                     extras = packets.filter(packet_name=EXTRAS_PACKET_NAME).first()
                     if extras:
                         self.fields['packet'].initial = extras.pk
+                # The edit page only carries the packet along. Saving a page opened
+                # before the question was moved would put it back, with no number.
+                self.fields['packet'].disabled = bool(self.instance and self.instance.pk)
 
             except QuestionSet.DoesNotExist:
                 print('Non-existent question set!')

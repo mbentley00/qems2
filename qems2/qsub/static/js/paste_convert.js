@@ -1465,8 +1465,59 @@ $(function () {
         return [($('#id_leadin').val() || ''), parts, info.author, info.category, domQuestionId()];
     }
 
+    /**
+     * A lightning round, related tossup/bonus or single-part bonus for
+     * Discord, from its one text: the answers behind spoilers, the rest as
+     * written. The bot plays tossups and bonuses, so there is no "!t".
+     */
+    function formatSpecialForDiscord(text, kind, author, category, qid) {
+        return specialForDiscord(text, author, category, qid, true);
+    }
+
+    function formatSpecialForDiscordPlain(text, kind, author, category, qid) {
+        return specialForDiscord(text, author, category, qid, false);
+    }
+
+    function specialForDiscord(text, author, category, qid, spoilers) {
+        var info = { author: authorDisplayName(author), category: category || '' };
+        var lines = String(text || '').split('\n').filter(function (line) { return line.trim(); });
+        lines = lines.map(function (line) {
+            var answer = /^\s*ANSWER:\s*(.*)$/i.exec(line);
+            if (!answer) { return qemsToDiscordMarkup(line.trim()); }
+            var out = qemsToDiscordMarkup(answer[1].trim());
+            return 'ANSWER: ' + (spoilers ? '||' + padAnswer(out) + '||' : out);
+        });
+        var result = lines.join('\n') + qidSuffix(qid);
+        if (info.author || info.category) {
+            result += '\n<' + info.author + ', ' + info.category + '>';
+        }
+        return result;
+    }
+
+    function domSpecialArgs() {
+        var $box = $('#id_special_text');
+        var reg = window.QemsRichEditor && window.QemsRichEditor.get('id_special_text');
+        if (reg && reg.syncDown) { reg.syncDown(); }
+        var info = getAuthorAndCategory();
+        return [$box.val() || '', $box.attr('data-kind'), info.author, info.category, domQuestionId()];
+    }
+
+    if ($('#copy-for-discord-special').length) {
+        wireTwoStepDiscord($('#copy-for-discord-special'), formatSpecialForDiscord,
+                           formatSpecialForDiscordPlain, domSpecialArgs);
+        $('#copy-full-special').on('click', function (e) {
+            e.preventDefault();
+            var text = domSpecialArgs()[0].trim();
+            var html = text.split('\n').filter(function (line) { return line.trim(); })
+                .map(function (line) { return '<p>' + qemsQuestionTextToHtml(line) + '</p>'; }).join('');
+            copyRichToClipboard(html, text, $(this));
+        });
+    }
+
     // Expose the formatters for other pages (e.g. the packet document view)
     window.QemsDiscord = {
+        special: formatSpecialForDiscord,
+        specialPlain: formatSpecialForDiscordPlain,
         tossup: formatTossupForDiscord,
         tossupPlain: formatTossupForDiscordPlain,
         bonus: formatBonusForDiscord,

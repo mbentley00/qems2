@@ -56,9 +56,9 @@ def _active_set_id(request):
         if kw.get('packet_id'):
             return Packet.objects.values_list('question_set_id', flat=True).get(id=kw['packet_id'])
         if kw.get('tossup_id'):
-            return Tossup.objects.values_list('question_set_id', flat=True).get(id=kw['tossup_id'])
+            return Tossup.every.values_list('question_set_id', flat=True).get(id=kw['tossup_id'])
         if kw.get('bonus_id'):
-            return Bonus.objects.values_list('question_set_id', flat=True).get(id=kw['bonus_id'])
+            return Bonus.every.values_list('question_set_id', flat=True).get(id=kw['bonus_id'])
     except Exception:
         pass
     return None

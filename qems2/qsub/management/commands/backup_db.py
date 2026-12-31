@@ -58,7 +58,7 @@ class Command(BaseCommand):
             with gzip.open(written, 'wt', encoding='utf-8') as fh:
                 call_command('dumpdata', 'qsub', 'django_comments', 'auth.User', 'account', 'sites',
                              natural_foreign=True, natural_primary=True, indent=0, stdout=fh,
-                             exclude=['qsub.UsageEvent'])
+                             exclude=['qsub.UsageEvent'], use_base_manager=True)
             self.stdout.write('dumpdata wrote ' + written)
 
         # Rotate: keep the newest `retain` backups.

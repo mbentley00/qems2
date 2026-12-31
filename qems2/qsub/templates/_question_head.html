@@ -8,6 +8,7 @@ Include with `q` (the tossup or bonus), `qtype` ("tossup" or "bonus") and
 `thread_data` (its threaded comments). The Edit tab, and the copy buttons, need
 the page's `form`: someone who may only look at the question gets it read.
 {% endcomment %}
+{% load filters %}
 {% if q.category %}
 <nav class="qhead-crumbs" aria-label="Where this question is">
     <a href="/edit_question_set/{{ qset.id }}/">{{ qset.name }}</a>
@@ -18,7 +19,7 @@ the page's `form`: someone who may only look at the question gets it read.
 </nav>
 {% endif %}
 <div class="qhead-title-row">
-    <h1 class="qhead-title">{{ qtype|capfirst }}</h1>
+    <h1 class="qhead-title">{% if q.kind %}{{ q|kind_label }}{% else %}{{ qtype|capfirst }}{% endif %}</h1>
     {% if q.packet %}
     <span class="qhead-pill" title="Packet {{ q.packet.packet_name }}{% if q.question_number %}, question {{ q.question_number }}{% endif %}">{{ q.packet.packet_name }}{% if q.question_number %} &middot; #{{ q.question_number }}{% endif %}</span>
     {% else %}
@@ -39,7 +40,10 @@ the page's `form`: someone who may only look at the question gets it read.
         <a href="/{{ qtype }}_history/{{ q.id }}" class="qtab qtab-link" title="Every saved version of this {{ qtype }}">History</a>
     </div>
     {% endif %}
-    {% if form %}{% if qtype == "tossup" or question_type == "ACF-style bonus" %}
+    {% if form and q.kind %}
+        <a href="#" id="copy-full-special" class="qhead-btn" title="Copy the full question to the clipboard (formatted)">Copy</a>
+        <a href="#" id="copy-for-discord-special" class="qhead-btn" data-discord-two-step title="Copy for Discord with spoiler tags; click again to copy without them">Discord</a>
+    {% elif form %}{% if qtype == "tossup" or question_type == "ACF-style bonus" %}
         {% if qtype == "tossup" %}
         <a href="#" id="copy-full-tossup" class="qhead-btn" title="Copy the full tossup to the clipboard (formatted)">Copy</a>
         <a href="#" id="copy-for-discord-tossup" class="qhead-btn" data-discord-two-step title="Copy for Discord with spoiler tags; click again to copy without them">Discord</a>

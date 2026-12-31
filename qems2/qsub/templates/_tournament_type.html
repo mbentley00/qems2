@@ -1,0 +1,13 @@
+{% comment %} The first choice on the create and packet structure pages. `structure` is
+   views._structure_context(); packet_structure.js runs it. {% endcomment %}
+<div class="cqs-card">
+    <h4 class="cqs-heading">Tournament type</h4>
+    <div class="cqs-sources" role="radiogroup" aria-label="Tournament type">
+        {% for key, label in structure.types %}
+        <label class="cqs-source">
+            <input type="radio" name="tournament_type" value="{{ key }}"{% if structure.data.type == key %} checked{% endif %}>
+            <span><strong>{{ label }}</strong></span>
+        </label>
+        {% endfor %}
+    </div>
+</div>

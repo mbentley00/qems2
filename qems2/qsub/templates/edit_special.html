@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% comment %}
+The edit page for a lightning round, related tossup/bonus or single-part bonus.
+Laid out as edit_tossup.html and edit_bonus.html are, around one text box.
+{% endcomment %}
+
+{% block header %}
+{% include "header.html" %}
+{% endblock %}
+
+{% load static %}
+{% load comments %}
+{% load filters %}
+
+{% block title %}{{ q|question_title }} - QEMS3{% endblock %}
+{% block body_class %}edit-page-wide{% endblock %}
+
+{% block content %}
+{% include "_discord_settings.html" %}
+<script>window.QEMS_QSET_ID = {{ qset.id }};</script>
+{% if role == "editor" %}<script>window.QEMS_CAN_STRIKE = true;</script>{% endif %}
+
+{% get_threaded_comments q as thread_data %}
+{% include "_question_head.html" %}
+    {% if message %}
+        <div class="{{ message_class }}">{{ message }}</div>
+    {% endif %}
+    {% include "_dup_warning.html" %}
+{% include "_new_question_checks.html" %}
+{% if not dup_matches and not new_checks %}
+{% include "_dup_warning_async.html" with question_type=qtype q_id=q.id %}
+{% endif %}
+
+<div class="edit-layout{% if not thread_data.count %} edit-layout-solo{% endif %}">
+<div class="edit-main">
+    <div class="qpane" data-pane="read" hidden>
+        <p class="qpane-note" hidden>This is the last saved version. Save to see your changes here.</p>
+        <div class="panel question radius">
+        <div class="anchor-region" data-question-type="{{ qtype }}" data-question-id="{{ q.id }}">
+        {% if qtype == "tossup" %}{{ q|tossup_html_verbose }}{% else %}{{ q|bonus_html_verbose }}{% endif %}
+        </div>
+            <p><strong>Written by:</strong> {{ q.author_name|escape }} on {{ q.created_date }}</p>
+            {% if q.page_editor_names %}
+                <p><strong>Edited by:</strong> {{ q.page_editor_name|escape }}{% if q.edited and q.editor %} on {{ q.edited_date }}{% endif %}</p>
+            {% endif %}
+            {% if q.proofread and q.proofreader %}
+                <p><strong>Proofread by:</strong> {{ q.proofreader|escape }} on {{ q.proofread_date }}</p>
+            {% endif %}
+            {% if head_edit_on and q.head_edited and q.head_editor %}
+                <p><strong>Head edited by:</strong> {{ q.head_editor|escape }} on {{ q.head_edited_date }}</p>
+            {% endif %}
+            <p class="qmeta-lastmod"><strong>Last modified:</strong> {{ q.last_changed_date }}</p>
+        </div>
+    </div>
+<form action="" method="post" class="clearfix" id="edit-{{ qtype }}"{% if request.method == "POST" and not read_only and 'warning' in message_class %} data-unsaved{% endif %}>
+    {% csrf_token %}
+    <div class="qpane" data-pane="edit">
+        {% if read_only and can_suggest %}
+        <div class="alert-box info" style="margin-bottom:8px;">You can't edit this question directly. Your edits are
+        saved as suggestions for the author or an editor.</div>
+        {% endif %}
+        <div class="qedit-card">
+            <div class="qedit-toolbar-slot"></div>
+            <div class="qedit-field">
+                <textarea name="special_text" id="id_special_text" data-kind="{{ kind.key }}" rows="16" class="unified-editor-textarea expanding">{{ special_text }}</textarea>
+            </div>
+            <div class="qedit-foot">Character count: <strong id="live-char-count" data-qset-id="{{ qset.id }}" data-kind="{{ kind.key }}" data-max="{{ max_length }}" data-fields="id_special_text">{{ char_count }}</strong>{% if max_length %} / {{ max_length }}{% endif %}{% if part_shortfall %} &middot; {{ part_shortfall }}{% endif %}</div>
+        </div>
+    </div>
+    <div class="qedit-save">
+        {% if not read_only %}
+        <input type="submit" id="submit-bonus" value="Save" class="button primary qmeta-save" title="Ctrl+S" data-ctrl-s />
+        {% endif %}
+        {% if can_suggest %}<button type="submit" name="save_as_suggestion" value="1" class="button secondary" data-ctrl-s>Save as Suggested Changes</button>{% endif %}
+    </div>
+    {% if not read_only %}
+        {% include "_question_meta.html" %}
+        {% include "question_tags.html" %}
+    {% endif %}
+</form>
+{% if pending_suggestions %}{% include "_suggested_changes.html" with question_type=qtype q_id=q.id %}{% endif %}
+{% include "_ai_review_panel.html" with question=q %}
+{% include "_style_check_panel.html" with question_type=qtype q_id=q.id qset_id=qset.id %}
+{% include "_order_constraints.html" %}
+{% include "_playtest.html" %}
+</div>{# .edit-main #}
+<div class="edit-comments">
+{% include "_edit_comments.html" with question=q %}
+</div>{# .edit-comments #}
+</div>{# .edit-layout #}
+
+{% include "dialog.html" %}
+{% if role == "editor" %}{% include "_swap_dialog.html" %}{% endif %}
+
+<script src="{% static 'js/anchored_comments.js' %}?v=5"></script>
+<script src="{% static 'js/live_char_count.js' %}?v=3"></script>
+<script src="{% static 'js/question_tabs.js' %}?v=5"></script>
+
+{% endblock %}

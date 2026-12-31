@@ -19,7 +19,7 @@ the placeholder __I__.
             {% if line.is_pool %}<span class="sd-chip sd-chip-pool">COMBINED</span> {% endif %}{% if line.covers %}{{ line.covers }}{% elif line %}{{ line.categories }}{% endif %}
         </div>
         <div class="num"><input type="text" class="sd-num sd-line-tu" name="line-{{ i }}-tu" value="{{ line.tu|default:'' }}" aria-label="Tossups per packet"></div>
-        <div class="num"><input type="text" class="sd-num sd-line-bs" name="line-{{ i }}-bs" value="{{ line.bs|default:'' }}" aria-label="Bonuses per packet"></div>
+        <div class="num sd-bs-col"><input type="text" class="sd-num sd-line-bs" name="line-{{ i }}-bs" value="{{ line.bs|default:'' }}" aria-label="Bonuses per packet"></div>
         <div><select class="sd-link sd-line-link" name="line-{{ i }}-link" aria-label="Linked with" data-link="{{ line.link|default:'' }}">
             <option value="">&ndash;</option>
             {% for n, letter in link_letters %}<option value="{{ n }}"{% if line.link|stringformat:"s" == n|stringformat:"s" %} selected{% endif %}>{{ letter }}</option>{% endfor %}

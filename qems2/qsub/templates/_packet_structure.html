@@ -1,0 +1,41 @@
+{% load static %}
+{% comment %} A custom set's sections. The script draws them into #ps-sections and
+   writes them to the hidden field as JSON. {% endcomment %}
+<div class="cqs-card" data-structure="custom" hidden>
+    <div class="cqs-heading-row">
+        <h4 class="cqs-heading">Packet structure</h4>
+        <strong id="ps-summary" aria-live="polite"></strong>
+    </div>
+    <div id="ps-sections"></div>
+    <button type="button" class="button secondary small" id="ps-add-section">+ Add a section</button>
+    <input type="hidden" name="packet_structure" id="ps-value">
+</div>
+{{ structure.data|json_script:"ps-data" }}
+<style>
+[data-structure][hidden] { display: none; }
+#ps-sections { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
+#ps-sections input, #ps-sections select { margin: 0; height: 40px; }
+#ps-add-section { margin: 0; }
+.ps-section { border: 1px solid #d9dae4; border-radius: 12px; overflow: hidden; }
+.ps-head { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 12px; background: #f5f5f9; border-bottom: 1px solid #e9e9ef; }
+.ps-head .ps-name { flex: 0 1 300px; margin-right: auto !important; font-weight: 600; }
+.ps-btn { width: 36px; height: 36px; margin: 0; padding: 0; border: 0; border-radius: 8px; background: transparent;
+    color: #4a4f5c; font-size: 1.1rem; line-height: 1; cursor: pointer; }
+.ps-btn:hover, .ps-btn:focus { background: #e9e9ef; color: #20232e; }
+.ps-btn[disabled] { opacity: .3; cursor: default; background: transparent; }
+.ps-rows { padding: 4px 8px 8px 12px; }
+.ps-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 6px 0; }
+.ps-row input[type="number"] { width: 76px; text-align: center; }
+.ps-row select { width: 250px; }
+.ps-row label { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 0.9rem; }
+.ps-row input[type="checkbox"] { height: auto; }
+.ps-row .ps-btn { margin-left: auto; }
+.ps-link { margin: 0; padding: 6px 0; border: 0; background: transparent; color: #5b21b6; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
+.ps-link:hover, .ps-link:focus { background: transparent; color: #5b21b6; text-decoration: underline; }
+html[data-theme="dark"] .ps-section { border-color: var(--qx-border); }
+html[data-theme="dark"] .ps-head { background: var(--qx-elevate); border-color: var(--qx-border); }
+html[data-theme="dark"] .ps-btn, html[data-theme="dark"] .ps-row label { color: var(--qx-ink); }
+html[data-theme="dark"] .ps-btn:hover, html[data-theme="dark"] .ps-btn:focus { background: var(--qx-hover); }
+html[data-theme="dark"] .ps-link { color: #c4b5fd; }
+</style>
+<script src="{% static 'js/packet_structure.js' %}?v=1"></script>

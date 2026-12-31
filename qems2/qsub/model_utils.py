@@ -13,6 +13,7 @@ from django.utils.html import escape
 import os
 import re
 
+from qems2.qsub import special_questions
 from qems2.qsub.utils import EXTRAS_PACKET_NAME
 
 
@@ -237,8 +238,8 @@ def export_packet(packet_id):
 
     latex_end = r'\end{document}'
 
-    tossups = Tossup.objects.filter(packet=packet)
-    bonuses = Bonus.objects.filter(packet=packet)
+    tossups = Tossup.every.filter(packet=packet)
+    bonuses = Bonus.every.filter(packet=packet)
 
     tossup_latex = r'\tossups' + '\n'
     bonus_latex = r'\bonuses' + '\n'
@@ -356,6 +357,8 @@ def bonus_to_tossup(bonus, output_question_type):
 def copy_to_tossup(bonus):
     tossup = Tossup()
     tossup.packet = bonus.packet
+    if bonus.packet_id:
+        tossup.question_number = special_questions.next_number('tossup', bonus.packet_id)
     tossup.question_set = bonus.question_set
     tossup.category = bonus.category
     tossup.subtype = bonus.subtype
@@ -379,6 +382,8 @@ def move_comments_to_tossup(bonus, tossup):
 def copy_to_bonus(tossup):
     bonus = Bonus()
     bonus.packet = tossup.packet
+    if tossup.packet_id:
+        bonus.question_number = special_questions.next_number('bonus', tossup.packet_id)
     bonus.question_set = tossup.question_set
     bonus.category = tossup.category
     bonus.subtype = tossup.subtype
@@ -560,9 +565,9 @@ def get_comment_tab_list(tossup_dict, bonus_dict, comment_limit=60, qset=None):
     # holds them all, and building them just to list their ids is what made this
     # page slow.
     if qset is not None:
-        tossup_ids = list(Tossup.objects.filter(question_set=qset)
+        tossup_ids = list(Tossup.every.filter(question_set=qset)
                           .values_list('id', flat=True))
-        bonus_ids = list(Bonus.objects.filter(question_set=qset)
+        bonus_ids = list(Bonus.every.filter(question_set=qset)
                          .values_list('id', flat=True))
     else:
         tossup_ids = list(tossup_dict)
@@ -602,9 +607,9 @@ def get_comment_tab_list(tossup_dict, bonus_dict, comment_limit=60, qset=None):
     missing_tu = wanted_tu - set(tossup_dict)
     missing_bs = wanted_bs - set(bonus_dict)
     if missing_tu:
-        tossup_dict.update(Tossup.objects.in_bulk(missing_tu))
+        tossup_dict.update(Tossup.every.in_bulk(missing_tu))
     if missing_bs:
-        bonus_dict.update(Bonus.objects.in_bulk(missing_bs))
+        bonus_dict.update(Bonus.every.in_bulk(missing_bs))
 
     for comment in comments:
         if (comment.content_type_id == tossup_content_type_id):
@@ -761,8 +766,9 @@ def get_questions_remaining(qset):
                                              'category_id': entry.dist_entry.id
                                              }
     # Prevent divide by 0 errors
-    total_qs_req = max(1, total_tu_req + total_bs_req)
-    set_pct_complete = (float(total_tu_written + total_bs_written) * 100) / total_qs_req
+    special_written, special_req = special_questions.counted(qset)
+    total_qs_req = max(1, total_tu_req + total_bs_req + special_req)
+    set_pct_complete = (float(total_tu_written + total_bs_written + special_written) * 100) / total_qs_req
     tu_needed = total_tu_req - total_tu_written
     bs_needed = total_bs_req - total_bs_written
     
@@ -772,7 +778,10 @@ def get_writer_questions_remaining(qset, total_tu_req, total_bs_req):
     qset_editors = qset.editor.all().select_related('user')
     qset_writers = qset.writer.all().select_related('user')
     writer_stats = {}
-    total_qs_req = max(1, total_tu_req + total_bs_req)
+    total_qs_req = max(1, total_tu_req + total_bs_req + special_questions.counted(qset)[1])
+    special_counts = [{row['author']: row['n'] for row in
+                       kind.questions(question_set=qset).values('author').annotate(n=Count('id'))}
+                      for kind in qset.special_kinds]
 
     # Count questions per author in two grouped queries instead of two per writer
     tu_counts = {row['author']: row['n'] for row in
@@ -784,10 +793,14 @@ def get_writer_questions_remaining(qset, total_tu_req, total_bs_req):
     for writer in list(qset_proofreaders) + list(qset_writers) + list(qset_editors):
         writer_tu_written = tu_counts.get(writer.id, 0)
         writer_bonus_written = bs_counts.get(writer.id, 0)
-        writer_question_percent = (float(writer_tu_written + writer_bonus_written) * 100) / total_qs_req
+        writer_special = [counts.get(writer.id, 0) for counts in special_counts]
+        writer_question_percent = (float(writer_tu_written + writer_bonus_written + sum(writer_special))
+                                   * 100) / total_qs_req
 
         writer_stats[writer.user.username] = {'tu_written': writer_tu_written,
                                               'bonus_written': writer_bonus_written,
+                                              # One per special type the set uses, in order
+                                              'special_written': writer_special,
                                               'question_percent': writer_question_percent,
                                               'writer': writer}
 

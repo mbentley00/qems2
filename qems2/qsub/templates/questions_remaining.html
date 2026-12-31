@@ -20,7 +20,7 @@
             <span class="meter text-center" style="width:{{ set_pct_progress_bar }}"></span>
         </div>
     </div>
-    <strong>Set Completion Status: {{ set_pct_complete}} &ndash; {{ tu_needed }} tossups needed, {{ bs_needed }} bonuses needed</strong>
+    <strong>Set Completion Status: {{ set_pct_complete}} &ndash; {{ tu_needed }} tossups needed, {{ bs_needed }} bonuses needed{% for p in special_progress %}, {{ p.needed }} {% if p.needed == 1 %}{{ p.kind.label|lower }}{% else %}{{ p.kind.plural|lower }}{% endif %} needed{% endfor %}</strong>
 </div>
 
 <table class="tablesorter table-striped table-hover" id="set-status-table">

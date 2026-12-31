@@ -22,6 +22,8 @@
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="alert-box alert">{{ form.non_field_errors }}</div>{% endif %}
 
+    {% include "_tournament_type.html" %}
+
     <div class="cqs-card">
         <div class="cqs-heading-row">
             <h4 class="cqs-heading">The basics</h4>
@@ -40,26 +42,33 @@
                 <label for="{{ form.num_packets.id_for_label }}">Number of Packets <span class="cqs-req" aria-hidden="true">*</span></label>
                 {{ form.num_packets }}{{ form.num_packets.errors }}
             </div>
-            <div class="cqs-field">
+            <div class="cqs-field" data-structure="plain">
                 <span class="cqs-label" id="cqs-size-label">Each packet <span class="cqs-req" aria-hidden="true">*</span></span>
                 <div class="cqs-pair" role="group" aria-labelledby="cqs-size-label">
-                    <label><input type="number" min="1" name="packet_size_tu" value="{{ posted.packet_size_tu|default:'20' }}" required aria-label="Tossups per packet"> TU</label>
-                    <label><input type="number" min="0" name="packet_size_bs" value="{{ posted.packet_size_bs|default:'20' }}"> B</label>
-                    <label class="cqs-tu-only">{{ form.tossups_only }} Tossups only</label>
+                    <label><input type="number" min="1" name="packet_size_tu" value="{{ posted.packet_size_tu|default:'20' }}" required aria-label="Tossups per packet"> tossups</label>
+                    <label><input type="number" min="0" name="packet_size_bs" value="{{ posted.packet_size_bs|default:'20' }}"> bonuses</label>
                 </div>
             </div>
+        </div>
+    </div>
+
+    {% include "_packet_structure.html" %}
+
+    <div class="cqs-card">
+        <h4 class="cqs-heading">Tiebreakers and extras</h4>
+        <div class="cqs-grid">
             <div class="cqs-field">
                 <span class="cqs-label" id="cqs-tb-label">Tiebreakers in each packet</span>
-                <div class="cqs-pair" role="group" aria-labelledby="cqs-tb-label">
-                    <label><input type="number" min="0" name="tiebreak_tu" value="{{ posted.tiebreak_tu|default:'0' }}"> TU</label>
-                    <label><input type="number" min="0" name="tiebreak_bs" value="{{ posted.tiebreak_bs|default:'0' }}"> B</label>
+                <div class="cqs-pair" role="group" aria-labelledby="cqs-tb-label" data-counts="tiebreak">
+                    <label data-slot="tossup"><input type="number" min="0" name="tiebreak_tu" value="{{ posted.tiebreak_tu|default:'0' }}"> tossups</label>
+                    <label data-slot="bonus"><input type="number" min="0" name="tiebreak_bs" value="{{ posted.tiebreak_bs|default:'0' }}"> bonuses</label>
                 </div>
             </div>
             <div class="cqs-field">
                 <span class="cqs-label" id="cqs-extras-label">Extra questions in set</span>
-                <div class="cqs-pair" role="group" aria-labelledby="cqs-extras-label">
-                    <label><input type="number" min="0" name="extras_tu" value="{{ posted.extras_tu|default:'0' }}"> TU</label>
-                    <label><input type="number" min="0" name="extras_bs" value="{{ posted.extras_bs|default:'0' }}"> B</label>
+                <div class="cqs-pair" role="group" aria-labelledby="cqs-extras-label" data-counts="extras">
+                    <label data-slot="tossup"><input type="number" min="0" name="extras_tu" value="{{ posted.extras_tu|default:'0' }}"> tossups</label>
+                    <label data-slot="bonus"><input type="number" min="0" name="extras_bs" value="{{ posted.extras_bs|default:'0' }}"> bonuses</label>
                 </div>
             </div>
         </div>
@@ -89,7 +98,7 @@
                 <div class="cqs-field">
                     <label for="cqs-copy-source">Set to copy</label>
                     <select id="cqs-copy-source" name="copy_source">
-                        {% for s in copy_sets %}<option value="{{ s.id }}"{% if posted.copy_source == s.id|stringformat:'s' %} selected{% endif %}>{{ s.name }} &middot; {{ s.num_packets }} packets{% if s.per_packet_distribution %} &middot; {{ s.distribution_lines.count }} lines{% endif %}</option>{% endfor %}
+                        {% for s in copy_sets %}<option value="{{ s.id }}"{% if s.packet_structure %} data-structure="{{ s.packet_structure }}" data-parts="{{ s.lightning_parts }}"{% endif %}{% if posted.copy_source == s.id|stringformat:'s' %} selected{% endif %}>{{ s.name }} &middot; {{ s.num_packets }} packets{% if s.per_packet_distribution %} &middot; {{ s.distribution_lines.count }} lines{% endif %}</option>{% endfor %}
                     </select>
                 </div>
                 <div class="cqs-field cqs-field-checks">
@@ -157,71 +166,7 @@
     </div>
 </form>
 
-<style>
-.cqs-card { background: #fff; border: 1px solid #e9e9ef; border-radius: 12px;
-    padding: 22px 26px; margin: 0 0 1rem; box-shadow: 0 1px 2px rgba(20,20,40,.04); }
-.cqs-heading { font-family: Georgia, "Times New Roman", serif; margin: 0 0 1rem; font-size: 1.3rem; }
-.cqs-note { color: #8a8f9c; font-size: 0.85rem; margin: -0.6rem 0 1rem; }
-.cqs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
-.cqs-field { display: flex; flex-direction: column; gap: 6px; }
-.cqs-field > label { font-weight: 600; font-size: 0.82rem; color: #565b66; margin: 0; }
-.cqs-field input, .cqs-field select { margin: 0; height: 42px; width: 100%; }
-.cqs-field small { color: #8a8f9c; font-size: 0.78rem; }
-.cqs-checks { display: flex; flex-direction: column; gap: 14px; }
-.cqs-check { display: flex; align-items: flex-start; gap: 10px;
-    font-weight: 600; color: #2b2f3a; cursor: pointer; }
-.cqs-check input { margin: 2px 0 0; flex: 0 0 auto; }
-.cqs-check small { display: block; font-weight: 400; color: #8a8f9c; margin-top: 3px;
-    /* Foundation shrinks and capitalises <small> inside a label. */
-    text-transform: none; font-size: 0.8rem; line-height: 1.4; }
-.cqs-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-bottom: 2rem; }
-.cqs-actions .button { margin: 0; }
-/* Distribution preview: what you're about to build the set on. */
-.cqs-dist-preview { margin-top: 18px; padding-top: 16px; border-top: 1px solid #f0f0f3; }
-.cqs-dist-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 8px; }
-.cqs-dist-meta { color: #8a8f9c; font-size: 0.82rem; }
-.cqs-dist-table { width: 100%; font-size: 0.82rem; border-collapse: collapse; }
-.cqs-dist-table th { text-align: left; font-weight: 600; color: #565b66;
-    border-bottom: 1px solid #ececf0; padding: 3px 8px 5px 0; }
-.cqs-dist-table td { padding: 3px 8px 3px 0; border-bottom: 1px solid #f6f6f8; }
-.cqs-dist-table td.num, .cqs-dist-table th.num { text-align: right; padding-right: 14px; white-space: nowrap; }
-.cqs-dist-empty { color: #8a8f9c; font-size: 0.85rem; }
-.cqs-dist-scroll { max-height: 260px; overflow-y: auto; }
-.cqs-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
-.cqs-source { display: flex; gap: 10px; align-items: flex-start; padding: 14px 16px; border: 2px solid #e0e0ea;
-    border-radius: 12px; cursor: pointer; margin: 0; }
-.cqs-source:has(input:checked) { border-color: #6d28d9; background: #f8f4fe; }
-.cqs-source input { margin: 3px 0 0; }
-.cqs-source small { display: block; color: #6b7080; font-size: 0.8rem; margin-top: 4px; line-height: 1.4;
-    text-transform: none; font-weight: 400; }
-.cqs-label { font-weight: 600; font-size: 0.82rem; color: #565b66; }
-.cqs-pair { display: flex; gap: 14px; }
-.cqs-pair label { display: flex; align-items: center; gap: 6px; margin: 0; color: #8a8f9c; font-size: 0.85rem; }
-.cqs-field .cqs-pair input { width: 80px; text-align: center; }
-.cqs-pair label.cqs-tu-only { color: #2b2f3a; font-weight: 600; margin-left: 6px; }
-.cqs-pair label.cqs-tu-only input { width: auto; height: auto; margin: 0; }
-/* A tossup-only set has no bonuses to count. */
-.cqs-no-bonuses .cqs-pair label:has(input[name$="_bs"]),
-.cqs-no-bonuses .cqs-bonus-only { display: none; }
-.cqs-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.cqs-req { color: #b3261e; font-weight: 700; }
-.cqs-req-legend { color: #8a8f9c; font-size: 0.8rem; }
-/* Django's field errors, shown under the field they belong to. */
-.cqs-field .errorlist { list-style: none; margin: 2px 0 0; padding: 0; color: #b3261e; font-size: 0.82rem; }
-.cqs-field:has(.errorlist) input, .cqs-field:has(.errorlist) select { border-color: #d9534f; }
-.cqs-panel { display: none; }
-.cqs-panel.on { display: block; }
-.cqs-field-checks { justify-content: center; gap: 12px; }
-.cqs-field-checks .cqs-check input { height: auto; width: auto; margin: 3px 0 0; }
-.cqs-field-checks .cqs-check small { text-transform: none; }
-@media (max-width: 760px) { .cqs-grid, .cqs-sources { grid-template-columns: 1fr; } }
-html[data-theme="dark"] .cqs-source { border-color: var(--qx-border); }
-html[data-theme="dark"] .cqs-source:has(input:checked) { background: var(--qx-card); }
-html[data-theme="dark"] .cqs-card { background: var(--qx-card); border-color: var(--qx-border); }
-html[data-theme="dark"] .cqs-heading, html[data-theme="dark"] .cqs-check { color: var(--qx-ink); }
-html[data-theme="dark"] .cqs-dist-table th { border-bottom-color: var(--qx-border); }
-html[data-theme="dark"] .cqs-dist-table td { border-bottom-color: var(--qx-border); }
-</style>
+{% include "_cqs_style.html" %}
 
 <script>
 $(function () {
@@ -232,10 +177,14 @@ $(function () {
     $(document).on('change', 'input[name="source"]', showSource);
     showSource();
 
-    var $tuOnly = $('#{{ form.tossups_only.id_for_label }}');
-    function showBonuses() { $('.cqs-form').toggleClass('cqs-no-bonuses', $tuOnly.prop('checked')); }
-    $tuOnly.on('change', showBonuses);
-    showBonuses();
+    // Copying a set with a packet structure of its own starts from that structure.
+    function copyStructure() {
+        if ($('input[name="source"]:checked').val() !== 'copy') { return; }
+        var $set = $('#cqs-copy-source option:selected');
+        if ($set.data('structure')) { window.QemsStructure.load($set.data('structure'), $set.data('parts')); }
+    }
+    $(document).on('change', 'input[name="source"]', copyStructure);
+    $('#cqs-copy-source').on('change', copyStructure);
 });
 $(function () {
     var $select = $('#{{ form.distribution.id_for_label }}'),

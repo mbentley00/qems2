@@ -5,7 +5,7 @@ that category listed down the block in sub-category order. A cell carries its
 question's real number (an empty one, the packet's first free number), so the
 grid's moving and swapping work on it unchanged.
 
-Include with `rows` and `qtype` ("tossup" or "bonus").
+Include with `rows` and `qtype` (the slot type).
 {% endcomment %}
 {% for row in rows %}
 <tr class="cat-row{% if row.first %} cat-block-start{% endif %}" data-top="{{ row.top }}">

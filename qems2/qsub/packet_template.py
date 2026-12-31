@@ -20,6 +20,7 @@ import re
 from django.db import transaction
 
 from . import distribution_lines as dl
+from . import packet_structure
 from .distribution_importer import DistributionImportError, _rows_from_upload
 from .model_utils import sorted_packets
 from .models import Bonus, Packet, PacketTemplateSlot, Tossup
@@ -410,7 +411,7 @@ def _per_packet(qset, field, count):
         if wanted and sum(wanted) == count:
             for path, n in zip(paths, wanted):
                 picked += [path] * n
-    if not picked:
+    if not picked and count:
         source = paths or _GENERIC
         picked = [source[i % len(source)] for i in range(count)]
     if not picked:
@@ -431,9 +432,9 @@ def example_rows(qset):
     packets = [p.packet_name for p in sorted_packets(qset) if p.packet_name != EXTRAS_PACKET_NAME]
     if not packets:
         packets = [str(n) for n in range(1, (qset.num_packets or 2) + 1)]
-    kinds = [('Tossup', _per_packet(qset, 'min_tossups', qset.tossups_per_packet or 20))]
+    kinds = [('Tossup', _per_packet(qset, 'min_tossups', packet_structure.per_packet(qset, 'tossup')))]
     if not qset.tossups_only:
-        kinds.append(('Bonus', _per_packet(qset, 'min_bonuses', qset.bonuses_per_packet or 20)))
+        kinds.append(('Bonus', _per_packet(qset, 'min_bonuses', packet_structure.per_packet(qset, 'bonus'))))
     kinds = [(kind, cats) for kind, cats in kinds if cats]
     rows = [list(COLUMNS)]
     for i, packet in enumerate(packets):

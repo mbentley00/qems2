@@ -52,8 +52,8 @@ def plan(qset, source):
     ids = [e.id for e in entries]
     tags = [t for t in CategoryTag.objects.filter(question_set=qset) if t.category_path and _under(t.category_path, source)]
     return {
-        'tossups': Tossup.objects.filter(question_set=qset, category_id__in=ids).count(),
-        'bonuses': Bonus.objects.filter(question_set=qset, category_id__in=ids).count(),
+        'tossups': Tossup.every.filter(question_set=qset, category_id__in=ids).count(),
+        'bonuses': Bonus.every.filter(question_set=qset, category_id__in=ids).count(),
         'below': sorted({dl.entry_path(e) for e in entries if len(dl.entry_parts(e)) > len(source)}, key=str.lower),
         'tags': tags,
         'comments': sum(1 for c in CategoryComment.objects.filter(question_set=qset)
@@ -115,7 +115,7 @@ def merge(qset, source, target):
             if e.id == dest.id:
                 continue
             for model in (Tossup, Bonus):
-                qs = model.objects.filter(question_set=qset, category=e)
+                qs = model.every.filter(question_set=qset, category=e)
                 for q in qs:
                     drop_inapplicable_tags(q, dest)
                 out['questions'] += qs.update(category=dest)
@@ -129,7 +129,7 @@ def merge(qset, source, target):
                     row.delete()
             # The set has the distribution to itself now; a category nothing
             # is filed under any more goes.
-            if not (Tossup.objects.filter(category=e).exists() or Bonus.objects.filter(category=e).exists()):
+            if not (Tossup.every.filter(category=e).exists() or Bonus.every.filter(category=e).exists()):
                 e.delete()
                 out['categories'] += 1
 

@@ -37,6 +37,8 @@ from . import answer_structure
 from . import category_mapper
 from . import distribution_lines
 from . import packet_template
+from . import packet_structure
+from . import special_questions
 from .duplicate_checker import (find_duplicates, find_internal_issues,
                                 find_topic_repeats, find_answer_matches,
                                 build_answer_index, lookup_answer_matches,
@@ -50,16 +52,7 @@ from django import forms as django_forms
 from django.db import connection
 
 
-def _next_question_number(model, packet_id):
-    """The next free question number in a packet: one past the current highest.
-
-    Using max+1 (not count+1) avoids colliding with an existing tiebreaker when
-    a middle question was unassigned — count+1 would reuse a number already held
-    by the tiebreaker, and the packet grid (keyed by number) would then hide one
-    of the two."""
-    current = (model.objects.filter(packet_id=packet_id)
-               .aggregate(m=Max('question_number'))['m'] or 0)
-    return current + 1
+_next_question_number = special_questions.next_number
 from django.utils import timezone
 from django.core.cache import cache
 
@@ -268,7 +261,7 @@ def _home_cards(writer, qsets):
             have.setdefault((row['question_set_id'], row['category_id']), [0, 0])[i] = row['n']
     mine = {}
     for i, model in enumerate((Tossup, Bonus)):
-        for row in (model.objects.filter(question_set_id__in=ids, author=writer)
+        for row in (model.every.filter(question_set_id__in=ids, author=writer)
                     .values('question_set_id').annotate(n=Count('id'))):
             mine[row['question_set_id']] = mine.get(row['question_set_id'], 0) + row['n']
     owned = set(QuestionSet.objects.filter(id__in=ids).filter(
@@ -290,7 +283,8 @@ def _home_cards(writer, qsets):
                 done[i] += min(counts[i], got[i])
         if qset.tossups_only:
             req[1] = done[1] = 0
-        total = req[0] + req[1]
+        special = special_questions.counted(qset)
+        total = req[0] + req[1] + special[1]
         role = ('Owner' if qset.id in owned else 'Editor' if qset.id in edited
                 else 'Proofreader' if qset.id in proofread else 'Writer')
         days = (qset.date - today).days
@@ -298,8 +292,9 @@ def _home_cards(writer, qsets):
             'qset': qset, 'role': role, 'is_editor': role in ('Owner', 'Editor'),
             'is_proofreader': role == 'Proofreader',
             'required': total,
-            'percent': int(100 * (done[0] + done[1]) / total) if total else 0,
+            'percent': int(100 * (done[0] + done[1] + special[0]) / total) if total else 0,
             'tu_left': req[0] - done[0], 'bs_left': req[1] - done[1],
+            'special_left': special[1] - special[0],
             'mine': mine.get(qset.id, 0),
             'due_soon': 0 <= days <= 30,
         })
@@ -1028,10 +1023,10 @@ def pending_sets(request):
                .filter(approval_status=QuestionSet.APPROVAL_PENDING)
                .select_related('owner__user').order_by('id'))
     tu_counts = {row['question_set']: row['n'] for row in
-                 Tossup.objects.filter(question_set__in=pending)
+                 Tossup.every.filter(question_set__in=pending)
                  .values('question_set').annotate(n=Count('id'))}
     bs_counts = {row['question_set']: row['n'] for row in
-                 Bonus.objects.filter(question_set__in=pending)
+                 Bonus.every.filter(question_set__in=pending)
                  .values('question_set').annotate(n=Count('id'))}
 
     rows = []
@@ -1092,8 +1087,8 @@ def approve_new_set(request, qset_id):
         return render(request, 'approve_new_set.html',
                       {'qset': qset, 'acted': action, 'user': user})
 
-    counts = {'tossups': Tossup.objects.filter(question_set=qset).count(),
-              'bonuses': Bonus.objects.filter(question_set=qset).count()}
+    counts = {'tossups': Tossup.every.filter(question_set=qset).count(),
+              'bonuses': Bonus.every.filter(question_set=qset).count()}
     return render(request, 'approve_new_set.html',
                   {'qset': qset, 'owner': qset.owner, 'counts': counts, 'user': user})
 
@@ -1143,8 +1138,8 @@ def import_set(request):
                                    summary['comments']))
                 if target is not None:
                     message += (' The set now holds {0} tossups and {1} bonuses.'
-                                .format(Tossup.objects.filter(question_set=qset).count(),
-                                        Bonus.objects.filter(question_set=qset).count()))
+                                .format(Tossup.every.filter(question_set=qset).count(),
+                                        Bonus.every.filter(question_set=qset).count()))
                     if summary.get('categories_created'):
                         message += (' Added {0} categor{1} the set did not have.'
                                     .format(summary['categories_created'],
@@ -1296,8 +1291,8 @@ def _sync_set_categories(qset):
             TieBreakDistributionEntry.objects.create(
                 question_set=qset, dist_entry=entry, num_tossups=1, num_bonuses=1)
 
-    stranded = (qset.tossup_set.exclude(category__distribution=dist).count() +
-                qset.bonus_set.exclude(category__distribution=dist).count())
+    stranded = (Tossup.every.filter(question_set=qset).exclude(category__distribution=dist).count() +
+                Bonus.every.filter(question_set=qset).exclude(category__distribution=dist).count())
     return added, removed, stranded
 
 
@@ -1306,7 +1301,7 @@ def _sync_set_categories(qset):
 # A test keeps this in step with the template.
 CREATE_PAGE_CHECKBOXES = {
     'public', 'char_count_ignores_pronunciation_guides', 'guides_require_quotes',
-    'pg_quotes', 'tossups_only', 'enable_superpower', 'structured_answers',
+    'pg_quotes', 'enable_superpower', 'structured_answers',
 }
 
 
@@ -1325,7 +1320,13 @@ def create_question_set (request):
 
     if request.method == 'POST':
         form = QuestionSetForm(data=request.POST, writer=user)
-        if form.is_valid():
+        structure_error = ''
+        try:
+            tournament, sections, parts = _posted_structure(request.POST)
+            packet_structure.read_counts(request.POST, QuestionSet(), packet_structure.SLOTS)
+        except ValueError as ex:
+            structure_error = str(ex)
+        if form.is_valid() and not structure_error:
             # for the moment, just use the default ACF Distribution
             #dist = Distribution.objects.get(id=1)
             question_set = form.save(commit=False)
@@ -1364,6 +1365,11 @@ def create_question_set (request):
             # that doesn't say (an older form) is the last of these.
             source = request.POST.get('source', 'distribution')
             _new_set_sizes(question_set, request.POST)
+            if tournament:
+                packet_structure.apply(question_set, tournament, sections, parts)
+                packet_structure.read_counts(request.POST, question_set,
+                                             packet_structure.used_slots(question_set))
+                question_set.save()
             copy_from = None
             if source == 'copy':
                 copy_from = QuestionSet.objects.filter(
@@ -1397,15 +1403,19 @@ def create_question_set (request):
             # from re-submitting the form.
             request.session['nav_active_set'] = question_set.id
             if source == 'write':
+                # An announcement doesn't describe a custom packet, so those
+                # sets start on the page where categories are entered by hand.
                 return HttpResponseRedirect(
-                    '/set_distribution/{0}/paste/?new=1'.format(question_set.id))
+                    ('/set_distribution/{0}/' if tournament == packet_structure.CUSTOM
+                     else '/set_distribution/{0}/paste/?new=1').format(question_set.id))
             return HttpResponseRedirect(
                 '/edit_question_set/{0}/?created=1'.format(question_set.id))
         else:
             print(form.errors)
             distributions = Distribution.visible_to(user)
             return render(request, 'create_question_set.html',
-                                      {'message': 'There was an error in creating your question set!',
+                                      {'message': structure_error or 'There was an error in creating your question set!',
+                                       'structure': _structure_context(None, request.POST),
                                        'message_class': 'alert-box warning',
                                        'form': form,
                                        'distributions': distributions,
@@ -1422,6 +1432,7 @@ def create_question_set (request):
 
     return render(request, 'create_question_set.html',
                               {'form': form,
+                               'structure': _structure_context(None),
                                'distributions': distributions,
                                'needs_approval': needs_approval,
                                'copy_sets': _sets_to_copy(user),
@@ -1441,6 +1452,109 @@ def _sets_to_copy(writer):
     sets = (QuestionSet.objects.filter(owner=writer) | writer.co_owned_sets.all()
             | writer.question_set_editor.all() | writer.question_set_writer.all())
     return list(sets.distinct().order_by('-id'))
+
+
+def _move_to_packet(question, packet):
+    """Put a question at the end of a packet. A number belongs to the packet it was
+    given in: kept, it could be another question's in the new one."""
+    if question.packet_id == packet.id and question.question_number:
+        return
+    question.question_number = _next_question_number(special_questions.slot_type(question), packet.id)
+    question.packet = packet
+    question.save()
+
+
+def _posted_structure(post):
+    """(tournament type, sections, lightning parts) from the structure editor. The
+    type is '' for a post without one."""
+    tournament = post.get('tournament_type', '')
+    if tournament not in dict(packet_structure.TYPES):
+        return '', [], None
+    if tournament != packet_structure.CUSTOM:
+        return tournament, [], None
+    return (tournament,) + packet_structure.parse(post.get('packet_structure', ''))
+
+
+def _structure_context(qset, post=None):
+    """What _packet_structure.html and its script start from: the set's own
+    structure, or what was just posted."""
+    data = {'type': packet_structure.STANDARD, 'parts': 8, 'sections': [],
+            'rowTypes': [{'key': k, 'label': label, 'slots': packet_structure.slots_of(k),
+                          'powered': k in packet_structure.POWERED} for k, label in packet_structure.ROW_TYPES],
+            'names': packet_structure.NAMES, 'slots': packet_structure.SLOTS}
+    if qset is not None:
+        data.update(type=packet_structure.tournament_type(qset), parts=qset.lightning_parts,
+                    sections=packet_structure.sections_for_editing(qset))
+    if post is not None:
+        data['type'] = post.get('tournament_type') or data['type']
+        try:
+            data['sections'] = json.loads(post.get('packet_structure') or '[]')
+        except ValueError:
+            pass
+        data['posted'] = {k: v for k, v in post.items() if k.startswith(('tiebreak_', 'extras_'))}
+    return {'data': data, 'types': packet_structure.TYPES}
+
+
+@login_required
+def edit_packet_structure(request, qset_id):
+    """What a set's packets hold. Questions that a change leaves without a slot
+    go back to unpacketized, once the editor has said so."""
+    user = request.user.writer
+    qset = get_object_or_404(QuestionSet, id=qset_id)
+    if not (qset.is_owner(user) or qset.editor.filter(id=user.id).exists()):
+        return render(request, 'failure.html', {
+            'message': "Only the set's editors can change its packet structure.",
+            'message_class': 'alert-box alert'})
+    context = {'qset': qset, 'user': user, 'extra_crumb': 'Packet structure',
+               'extra_crumb_url': '/packet_structure/{0}/'.format(qset.id)}
+    if request.method == 'POST':
+        before = {slot: packet_structure.room(qset, slot) for slot in packet_structure.SLOTS}
+        try:
+            tournament, sections, parts = _posted_structure(request.POST)
+            if not tournament:
+                raise ValueError('Choose a tournament type.')
+            packet_structure.apply(qset, tournament, sections, parts)
+            if tournament != packet_structure.CUSTOM:
+                qset.tossups_per_packet = int(request.POST.get('packet_size_tu') or 0)
+                if tournament == packet_structure.STANDARD:
+                    qset.bonuses_per_packet = int(request.POST.get('packet_size_bs') or 0)
+                if not 1 <= qset.tossups_per_packet <= 1000 or not 0 <= qset.bonuses_per_packet <= 1000:
+                    raise ValueError('A packet needs at least one tossup.')
+        except ValueError as ex:
+            context['error'] = str(ex)
+        else:
+            moving = packet_structure.overflow(qset, before)
+            if not moving or request.POST.get('confirm_move') == '1':
+                with transaction.atomic():
+                    qset.save()
+                    if moving:
+                        _unpacketize(qset, user, moving)
+                cache.clear()
+                messages.success(request, 'Packet structure saved.' + (
+                    ' {0} question{1} moved to unpacketized.'.format(
+                        len(moving), '' if len(moving) == 1 else 's') if moving else ''))
+                return HttpResponseRedirect('/{0}/{1}/'.format(
+                    'set_distribution' if qset.per_packet_distribution else 'edit_question_set', qset.id))
+            context['moving'] = len(moving)
+        size = {'tu': request.POST.get('packet_size_tu', ''), 'bs': request.POST.get('packet_size_bs', '')}
+        context['structure'] = _structure_context(qset, request.POST)
+        qset.refresh_from_db()
+    else:
+        size = {'tu': qset.tossups_per_packet or 20, 'bs': qset.bonuses_per_packet or 20}
+        context['structure'] = _structure_context(qset)
+    context['size'] = size
+    return render(request, 'packet_structure.html', context)
+
+
+def _unpacketize(qset, user, moving):
+    """Take [(slot type, question)] out of their packets, undoably."""
+    prior = [{'qtype': slot, 'id': q.id, 'packet_id': q.packet_id, 'number': q.question_number}
+             for slot, q in moving]
+    for model in (Tossup, Bonus):
+        ids = [q.id for _slot, q in moving if isinstance(q, model)]
+        model.every.filter(id__in=ids).update(packet=None, question_number=None)
+    _log_packet_grid_change(qset, user, 'Moved {0} question(s) out of their packets: the packet '
+                                        'structure has no slot for them'.format(len(prior)), prior)
 
 
 def _new_set_sizes(qset, post):
@@ -1500,6 +1614,14 @@ def _join_link_context(qset, user):
             'join_link': SetJoinLink.objects.filter(question_set=qset).first(),
             'pending_join_requests': list(
                 qset.join_requests.select_related('requester__user'))}
+
+
+def _special_set_context(qset):
+    """What the set page says about the special question types it uses."""
+    return {'special_progress': special_questions.progress(qset),
+            'table_columns': qset.question_table_headers(),
+            'special_tables': _special_tables(qset, limit=qset.recent_questions_count or 30, keep_empty=True,
+                                              order=('-id',))}
 
 
 @login_required
@@ -1649,6 +1771,7 @@ def edit_question_set(request, qset_id):
                                            'total_bs_req': total_bs_req,
                                            'tossups': tossups,
                                            'bonuses': bonuses,
+                                           **_special_set_context(qset),
                                            'packets': sorted_packets(qset, with_counts=True),
                                            'comment_list': comment_tab_list,
                                            'role': role,
@@ -1734,6 +1857,7 @@ def edit_question_set(request, qset_id):
                                'upload_form': QuestionUploadForm(),
                                'tossups': tossups,
                                'bonuses': bonuses,
+                               **_special_set_context(qset),
                                'packets': sorted_packets(qset, with_counts=True),
                                'comment_tab_list': comment_tab_list,
                                'qset': qset,
@@ -1750,6 +1874,25 @@ def edit_question_set(request, qset_id):
                                **_join_link_context(qset, user),
                                'message': message,
                                'message_class': message_class})
+
+def _special_tables(qset, questions=None, limit=None, keep_empty=False,
+                    order=('packet__sort_order', 'packet__id', 'question_number', 'id'), **filters):
+    """What _special_tables.html lists: a table for each special question type
+    the set has any of here. `questions`, [(Kind, list)], if already in hand."""
+    if questions is None:
+        questions = [
+            (kind, list(kind.questions(question_set=qset, **filters).order_by(*order)
+                        .select_related(*QUESTION_LIST_RELATED)
+                        .prefetch_related(*QUESTION_LIST_PREFETCH)
+                        .prefetch_related('category_tags')[:limit]))
+            for kind in qset.special_kinds]
+    for kind, rows in questions:
+        by_id = {q.id: q for q in rows}
+        attach_question_comments(by_id if kind.base == 'tossup' else {},
+                                 by_id if kind.base == 'bonus' else {})
+    return [{'kind': kind, 'questions': rows} for kind, rows in questions
+            if rows or keep_empty]
+
 
 def _table_order(qset, questions):
     """The order a set's question tables list in.
@@ -1828,6 +1971,7 @@ def categories(request, qset_id, category_id):
         'qset': qset,
         'message': message,
         'tag_count': tag_count,
+        'special_tables': _special_tables(qset, category=category_object, keep_empty=True),
         'category': category_object},
         **_category_comment_context(request, qset, cat_path)))
 
@@ -1914,9 +2058,16 @@ def category_document(request, qset_id, category_id=None, category_name=None):
 
     tossups = [item(t, 'tossup') for t in tu_qs]
     bonuses = [item(b, 'bonus') for b in bs_qs]
+    where = {'category': cat} if category_id is not None else {'category__category': category_name}
+    special_sections = [
+        {'kind': kind, 'items': [item(q, kind.base) for q in kind.questions(question_set=qset, **where)
+                                 .select_related(*related).order_by(*order)]}
+        for kind in qset.special_kinds]
+    special_sections = [s for s in special_sections if s['items']]
     return render(request, 'category_document.html', dict({
         'qset': qset, 'title': title, 'tossups': tossups, 'bonuses': bonuses,
-        'count': len(tossups) + len(bonuses), 'user': user,
+        'special_sections': special_sections,
+        'count': len(tossups) + len(bonuses) + sum(len(s['items']) for s in special_sections), 'user': user,
         'category_id': category_id, 'category_name': category_name},
         # A whole top-level category shows what was said about its
         # subcategories too; a subcategory page shows only its own.
@@ -1929,8 +2080,8 @@ def _dup_fingerprint(qset):
     question is added, removed, or edited, so the cached report auto-refreshes."""
     import hashlib
     from django.db.models import Count, Max
-    t = Tossup.objects.filter(question_set=qset).aggregate(n=Count('id'), m=Max('last_changed_date'))
-    b = Bonus.objects.filter(question_set=qset).aggregate(n=Count('id'), m=Max('last_changed_date'))
+    t = Tossup.every.filter(question_set=qset).aggregate(n=Count('id'), m=Max('last_changed_date'))
+    b = Bonus.every.filter(question_set=qset).aggregate(n=Count('id'), m=Max('last_changed_date'))
     raw = '{0}-{1}-{2}-{3}'.format(t['n'], t['m'], b['n'], b['m'])
     return hashlib.md5(raw.encode('utf-8')).hexdigest()
 
@@ -1976,8 +2127,7 @@ def _dup_answer_html(entry, bonus_map):
     if entry['type'] == 'bonus':
         bonus = bonus_map.get(entry['id'])
         if bonus is not None:
-            parts = [_dup_render_answer(a) for a in (bonus.part1_answer, bonus.part2_answer, bonus.part3_answer)
-                     if a and a.strip()]
+            parts = [_dup_render_answer(a) for a in special_questions.answers(bonus) if a.strip()]
             if parts:
                 return ' / '.join(parts)
     return _dup_render_answer(entry.get('answer_raw'))
@@ -2110,8 +2260,8 @@ def duplicate_check(request, qset_id):
             for group in group_list:
                 for entry in group['entries']:
                     (bs_ids if entry['type'] == 'bonus' else tu_ids).add(entry['id'])
-        bonus_map = {b.id: b for b in Bonus.objects.filter(id__in=bs_ids).select_related('packet')}
-        tu_map = {t.id: t for t in Tossup.objects.filter(id__in=tu_ids).select_related('packet')}
+        bonus_map = {b.id: b for b in Bonus.every.filter(id__in=bs_ids).select_related('packet')}
+        tu_map = {t.id: t for t in Tossup.every.filter(id__in=tu_ids).select_related('packet')}
 
         def packet_of(entry):
             obj = tu_map.get(entry['id']) if entry['type'] == 'tossup' else bonus_map.get(entry['id'])
@@ -2207,6 +2357,7 @@ def view_all_questions(request, qset_id):
         'page_numbers': range(1, page_count + 1),
         'tossup_total': tossup_total,
         'bonus_total': bonus_total,
+        'special_tables': _special_tables(qset, order=('-id',), keep_empty=True) if page == 1 else [],
         'message': message})
 
 ALL_QUESTIONS_PAGE_SIZE = 500
@@ -3046,6 +3197,7 @@ def edit_packet(request, packet_id):
                            .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH))
             attach_question_comments({t.id: t for t in tossups},
                                      {b.id: b for b in bonuses})
+            special_lists = _special_tables(qset, keep_empty=True, packet=packet)
             # Edit mode is for owners and editors -- not "anyone who isn't a
             # writer", which would hand it to a proofreader.
             if qset.is_owner(user) or user in qset.editor.all():
@@ -3184,6 +3336,7 @@ def edit_packet(request, packet_id):
             message_class = 'alert-box alert'
             tossups = None
             bonuses = None
+            special_lists = []
 
     return render(request, 'edit_packet.html',
         {'qset': qset,
@@ -3192,6 +3345,9 @@ def edit_packet(request, packet_id):
          'message_class': message_class,
          'tossups': tossups,
          'bonuses': bonuses,
+         'special_lists': special_lists,
+         'special_columns': [{'key': 'number', 'label': 'Number'}] + [
+             c for c in qset.question_table_headers() if c['key'] != 'packet'],
          'tossup_status': tossup_status,
          'bonus_status': bonus_status,
          'role': get_role_no_owner(user, qset),
@@ -3208,7 +3364,7 @@ def _last_category_for(user, qset):
     they have none yet or it no longer belongs to the set's distribution."""
     latest = None
     for model in (Tossup, Bonus):
-        q = (model.objects.filter(question_set=qset, author=user, category__isnull=False)
+        q = (model.every.filter(question_set=qset, author=user, category__isnull=False)
              .order_by('-last_changed_date', '-id').first())
         if q is not None and (latest is None or q.last_changed_date > latest.last_changed_date):
             latest = q
@@ -3333,7 +3489,7 @@ def add_tossups(request, qset_id, packet_id=None):
                         tossup.question_number = 999
                     else:
                         tossup.packet_id = packet_id
-                        tossup.question_number = _next_question_number(Tossup, packet_id)
+                        tossup.question_number = _next_question_number('tossup', packet_id)
 
                     tossup.save_question(edit_type=QUESTION_CREATE, changer=user)
                     ai_review.queue_review(qset, tossups=[tossup], writer=user)
@@ -3459,7 +3615,7 @@ def add_bonuses(request, qset_id, bonus_type, packet_id=None):
                     bonus.question_number = 999
                 else:
                     bonus.packet_id = packet_id
-                    bonus.question_number = _next_question_number(Bonus, packet_id)
+                    bonus.question_number = _next_question_number('bonus', packet_id)
 
                 try:
                     bonus.is_valid()
@@ -3519,6 +3675,20 @@ SUGGESTABLE_FIELDS = {
 }
 
 
+def _suggestable_fields(question, qtype):
+    """[(field, label)] a suggestion can be about. A special type is written,
+    and so suggested on, as one text."""
+    if getattr(question, 'kind', ''):
+        return [('special_text', special_questions.kind_label(question))]
+    return SUGGESTABLE_FIELDS.get(qtype, [])
+
+
+def _field_value(question, field):
+    if field == 'special_text':
+        return special_questions.format_text(question)
+    return getattr(question, field, '') or ''
+
+
 def _is_set_member(user, qset):
     """Anyone on the set, proofreaders included: the test for reading it,
     commenting and suggesting edits. Writing and editing questions have their
@@ -3556,14 +3726,17 @@ def _suggestion_render_ctx(user, question, qtype, qset):
     return {
         'pending_suggestions': _pending_suggestions(question, qtype),
         'can_review_suggestions': _can_review_suggestions(user, question, qset),
-        'suggest_fields': [{'name': f, 'label': lbl, 'value': getattr(question, f, '') or ''}
-                           for f, lbl in SUGGESTABLE_FIELDS.get(qtype, [])],
+        'suggest_fields': [{'name': f, 'label': lbl, 'value': _field_value(question, f)}
+                           for f, lbl in _suggestable_fields(question, qtype)],
         'can_suggest': _is_set_member(user, qset),
     }
 
 
 def _apply_suggestion(question, suggestion, user):
-    setattr(question, suggestion.field, suggestion.new_value)
+    if suggestion.field == 'special_text':
+        special_questions.apply_text(question, suggestion.new_value)
+    else:
+        setattr(question, suggestion.field, suggestion.new_value)
     question.save_question(edit_type=QUESTION_CHANGE, changer=user)
     suggestion.status = 'accepted'
     suggestion.resolved_by = user
@@ -3581,11 +3754,16 @@ def _record_suggestions(qset, question, qtype, user, proposed, note=''):
     """Create a pending SuggestedEdit for each content field whose proposed value
     differs from the current one. `proposed` maps field name -> raw new value."""
     created = 0
-    for f, lbl in SUGGESTABLE_FIELDS.get(qtype, []):
+    for f, lbl in _suggestable_fields(question, qtype):
         if f not in proposed:
             continue
         new_val = strip_markup(proposed.get(f, '') or '')
-        old_val = getattr(question, f, '') or ''
+        if f == 'special_text':
+            # As it would be saved, so blank lines alone are not a change
+            draft = question.__class__(kind=question.kind)
+            special_questions.apply_text(draft, new_val)
+            new_val = special_questions.format_text(draft)
+        old_val = _field_value(question, f)
         if (new_val or '').strip() != (old_val or '').strip():
             SuggestedEdit.objects.create(
                 question_set=qset, question_type=qtype, question_id=question.id,
@@ -3615,7 +3793,7 @@ def suggest_edit(request):
                        'message_class': 'alert-box alert'})
     note = (request.POST.get('note') or '').strip()[:255]
     proposed = {f: request.POST.get('field_' + f, '')
-                for f, _ in SUGGESTABLE_FIELDS.get(qtype, []) if ('field_' + f) in request.POST}
+                for f, _ in _suggestable_fields(question, qtype) if ('field_' + f) in request.POST}
     created = _record_suggestions(qset, question, qtype, user, proposed, note)
     return HttpResponseRedirect('/edit_{0}/{1}/?suggested={2}#suggested-changes'.format(
         qtype, question.id, created))
@@ -3712,7 +3890,7 @@ def _attach_structure_previews(qset, tossups, bonuses):
         ]
 
 
-def _attach_preview_checks(qset, tossups, bonuses):
+def _attach_preview_checks(qset, tossups, bonuses, specials=()):
     """Run the style check and the repeat check over the parsed questions on the
     upload preview and hang the results on each one, so a writer can fix what
     they say while the text is still editable instead of finding out on each
@@ -3733,15 +3911,17 @@ def _attach_preview_checks(qset, tossups, bonuses):
     index = build_answer_index(qset)
 
     questions = ([('tossup', 'Tossup', i, tu) for i, tu in enumerate(tossups or [], start=1)]
-                 + [('bonus', 'Bonus', i, bs) for i, bs in enumerate(bonuses or [], start=1)])
+                 + [('bonus', 'Bonus', i, bs) for i, bs in enumerate(bonuses or [], start=1)]
+                 + [('tossup' if isinstance(q, Tossup) else 'bonus',
+                     special_questions.kind_label(q), i, q)
+                    for i, q in enumerate(specials, start=1)])
 
     # Every answer in the batch, keyed the way the set index is keyed, so a
     # repeat inside the batch is found the same way one against the set is. The
     # raw answer is kept alongside so a match can be shown as it was typed.
     batch = []
     for qtype, noun, number, question in questions:
-        raws = ((question.tossup_answer,) if qtype == 'tossup'
-                else (question.part1_answer, question.part2_answer, question.part3_answer))
+        raws = special_questions.answers(question)
         answers = {}
         for raw in raws:
             norm = normalize_answer(raw)
@@ -3887,10 +4067,17 @@ def _apply_co_credits(request, form, question):
         question.co_editors.set(form.cleaned_data.get('co_editors') or [])
 
 
+def _edit_special(request, question):
+    from .special_question_views import edit_special
+    return edit_special(request, question)
+
+
 @login_required
 def edit_tossup(request, tossup_id):
     user = request.user.writer
-    tossup = Tossup.objects.get(id=tossup_id)
+    tossup = Tossup.every.get(id=tossup_id)
+    if tossup.kind:
+        return _edit_special(request, tossup)
     tossup_length = tossup.character_count()
     qset = tossup.question_set
     packet = tossup.packet
@@ -4087,7 +4274,9 @@ def edit_tossup(request, tossup_id):
 @login_required
 def edit_bonus(request, bonus_id):
     user = request.user.writer
-    bonus = Bonus.objects.get(id=bonus_id)
+    bonus = Bonus.every.get(id=bonus_id)
+    if bonus.kind:
+        return _edit_special(request, bonus)
     char_count = bonus.character_count()
     qset = bonus.question_set
     packet = bonus.packet
@@ -4302,7 +4491,7 @@ def delete_tossup(request):
 
     if request.method == 'POST':
         tossup_id = int(request.POST['tossup_id'])
-        tossup = Tossup.objects.get(id=tossup_id)
+        tossup = Tossup.every.get(id=tossup_id)
         qset = tossup.question_set
         if _can_edit_question(user, qset, tossup):
             tossup.delete()
@@ -4324,7 +4513,7 @@ def delete_bonus(request):
 
     if request.method == 'POST':
         bonus_id = int(request.POST['bonus_id'])
-        bonus = Bonus.objects.get(id=bonus_id)
+        bonus = Bonus.every.get(id=bonus_id)
         qset = bonus.question_set
         if _can_edit_question(user, qset, bonus):
             bonus.delete()
@@ -4591,9 +4780,9 @@ def add_anchored_comment(request):
 
         try:
             if question_type == 'tossup':
-                question = Tossup.objects.get(id=question_id)
+                question = Tossup.every.get(id=question_id)
             else:
-                question = Bonus.objects.get(id=question_id)
+                question = Bonus.every.get(id=question_id)
         except (Tossup.DoesNotExist, Bonus.DoesNotExist):
             message = 'Question not found.'
             message_class = 'alert-box warning'
@@ -4647,9 +4836,9 @@ def add_question_comment(request):
 
         try:
             if question_type == 'tossup':
-                question = Tossup.objects.get(id=question_id)
+                question = Tossup.every.get(id=question_id)
             else:
-                question = Bonus.objects.get(id=question_id)
+                question = Bonus.every.get(id=question_id)
         except (Tossup.DoesNotExist, Bonus.DoesNotExist):
             return HttpResponse(json.dumps({'message': 'Question not found.', 'message_class': 'alert-box warning'}))
 
@@ -4690,10 +4879,10 @@ def delete_all_comments(request):
 
         # The set is the question's own, not whatever the form said.
         if (question_type == 'tossup'):
-            question = Tossup.objects.filter(id=question_id).first()
+            question = Tossup.every.filter(id=question_id).first()
             comment_list = Comment.objects.filter(content_type_id=tossup_content_type_id).filter(object_pk=question_id).order_by('submit_date')
         else:
-            question = Bonus.objects.filter(id=question_id).first()
+            question = Bonus.every.filter(id=question_id).first()
             comment_list = Comment.objects.filter(content_type_id=bonus_content_type_id).filter(object_pk=question_id).order_by('submit_date')
         qset = _question_set_of(question)
 
@@ -4799,8 +4988,8 @@ def delete_packet(request):
         qset = packet.question_set
         if qset.is_owner(user):
             # The questions outlive the packet: they go back to unpacketized.
-            moved = (Tossup.objects.filter(packet=packet).update(packet=None, question_number=None)
-                     + Bonus.objects.filter(packet=packet).update(packet=None, question_number=None))
+            moved = (Tossup.every.filter(packet=packet).update(packet=None, question_number=None)
+                     + Bonus.every.filter(packet=packet).update(packet=None, question_number=None))
             packet.delete()
             cache.clear()
             message = ('Packet deleted. Its {0} question{1} moved to unpacketized.'.format(moved, '' if moved == 1 else 's')
@@ -4897,7 +5086,7 @@ def assign_tossups_to_packet(request):
                     continue
                 tossup.packet = packet
                 # Potential race condition?
-                tossup.question_number = _next_question_number(Tossup, packet_id)
+                tossup.question_number = _next_question_number('tossup', packet_id)
                 message = 'Your tossups have been added to the set!'
                 message_class = 'alert-box success'
                 tossup.save()
@@ -4933,7 +5122,7 @@ def assign_bonuses_to_packet(request):
                 if bonus is None:
                     continue
                 bonus.packet = packet
-                bonus.question_number = _next_question_number(Bonus, packet_id)
+                bonus.question_number = _next_question_number('bonus', packet_id)
                 message = 'Your bonuses have been added to the set!'
                 message_class = 'alert-box success'
                 bonus.save()
@@ -4968,9 +5157,9 @@ def change_question_order(request):
                     id = int(request.POST[id_key])
                     order = int(request.POST[order_key])
                     if question_type == 'tossup':
-                        question = Tossup.objects.get(id=id, question_set=qset)
+                        question = Tossup.every.get(id=id, question_set=qset)
                     elif question_type == 'bonus':
-                        question = Bonus.objects.get(id=id, question_set=qset)
+                        question = Bonus.every.get(id=id, question_set=qset)
                     question.question_number = order
                     question.save()
                     cache.clear()
@@ -5623,7 +5812,9 @@ def type_questions(request, qset_id=None):
         if (qset.is_owner(user) or user in qset.editor.all() or user in qset.writer.all()):
             form = TypeQuestionsForm(request.POST)
             if form.is_valid():
-                question_data = fill_incomplete_bonus_parts(request.POST['questions'].splitlines())
+                typed, specials, special_errors = _typed_specials(
+                    qset, request.POST['questions'].splitlines())
+                question_data = fill_incomplete_bonus_parts(typed)
                 tossups, bonuses, tossup_errors, bonus_errors = parse_packet_data(question_data, qset)
 
                 # Preview what will actually be saved: complete_upload escapes
@@ -5638,7 +5829,7 @@ def type_questions(request, qset_id=None):
                 # Every question needs a category from this set's distribution.
                 # Uncategorized questions used to sail through and land in the
                 # set with no category, which nothing downstream can count.
-                category_errors = _uncategorized_errors(tossups, bonuses)
+                category_errors = _uncategorized_errors(tossups, bonuses, specials)
 
                 # A set can ask to be taken straight to the questions when the
                 # confirmation screen would have nothing to say: the parse is
@@ -5649,12 +5840,14 @@ def type_questions(request, qset_id=None):
                 # check.
                 preselected = _preselected_category_tags(request)
                 if (qset.skip_type_questions_preview and not tossup_errors
-                        and not bonus_errors and not category_errors):
-                    untagged = [q for q in list(tossups) + list(bonuses)
+                        and not bonus_errors and not special_errors and not category_errors):
+                    untagged = [q for q in list(tossups) + list(bonuses) + specials
                                 if not _tags_for_parsed_question(qset, q, preselected)]
                     if not (qset.warn_missing_category_tags and untagged):
-                        return _save_parsed_questions(request, qset, user, tossups,
-                                                      bonuses, preselected)
+                        return _save_parsed_questions(
+                            request, qset, user,
+                            tossups + [q for q in specials if isinstance(q, Tossup)],
+                            bonuses + [q for q in specials if isinstance(q, Bonus)], preselected)
 
                 # Show how each prose answer line was read, for sets that
                 # record structure
@@ -5665,10 +5858,11 @@ def type_questions(request, qset_id=None):
                 # every question's edit page.
                 attach_tag_choices(qset, tossups, preselected)
                 attach_tag_choices(qset, bonuses, preselected)
+                attach_tag_choices(qset, specials, preselected)
 
                 # Style and repeat checks run here, on the confirmation screen,
                 # where "Back to Editing" can still act on what they say.
-                check_summary = _attach_preview_checks(qset, tossups, bonuses)
+                check_summary = _attach_preview_checks(qset, tossups, bonuses, specials)
 
                 return render(request, 'type_questions_preview.html',
                                          {'tossups': tossups,
@@ -5676,6 +5870,8 @@ def type_questions(request, qset_id=None):
                                           'category_choices': _category_choices(qset),
                                           'tossup_errors': tossup_errors,
                                           'bonus_errors': bonus_errors,
+                                          'specials': specials,
+                                          'special_errors': special_errors,
                                           'category_errors': category_errors,
                                           'check_summary': check_summary,
                                           'message': 'Check that these questions parsed correctly. To fix a mistake, hit "Back to Editing".',
@@ -5690,6 +5886,7 @@ def type_questions(request, qset_id=None):
                               {'user': user,
                                'qset': qset,
                                'form': form,
+                               'skeletons': _special_skeletons(qset),
                                'dist_entries': dist_entries,
                                'message': ' '.join(form.errors.get('questions', [])),
                                'message_class': 'alert-box alert'})
@@ -5712,12 +5909,20 @@ def type_questions(request, qset_id=None):
                                      {'user': user,
                                       'qset': qset,
                                       'form': form,
+                                      'skeletons': _special_skeletons(qset),
                                       'dist_entries': dist_entries})
         else:
             messages.error(request, 'You do not have permission to add questions to this set')
             return render(request, 'type_questions.html',
                                      {'qset': qset,
                                       'user': user})
+
+def _special_skeletons(qset):
+    """The Type Questions toolbar's extra buttons, one per special type the
+    set has switched on."""
+    return [{'label': k.label, 'text': special_questions.skeleton(qset, k.key)}
+            for k in qset.enabled_special_kinds]
+
 
 @login_required
 def type_questions_edit(request, question_type, question_id):
@@ -5824,7 +6029,7 @@ def typed_question_tags(request, qset_id):
     # The chips have to post under the same field the page already uses for
     # this question, so the caller names it and it is checked rather than
     # trusted.
-    m = re.match(r'^(tossup|bonus)-tags-(\d+)$', (request.GET.get('field') or '').strip())
+    m = re.match(r'^(tossup|bonus|special)-tags-(\d+)$', (request.GET.get('field') or '').strip())
     if not m:
         return HttpResponse(json.dumps({'html': ''}), content_type='application/json')
 
@@ -5836,7 +6041,39 @@ def typed_question_tags(request, qset_id):
     return HttpResponse(json.dumps({'html': html}), content_type='application/json')
 
 
-def _uncategorized_errors(tossups, bonuses):
+def _special_from_text(qset, kind_key, text, category):
+    """An unsaved special question out of typed text."""
+    from .special_question_views import new_question
+    question = new_question(qset, special_questions.BY_KEY[kind_key])
+    special_questions.apply_text(question, text)
+    question.category = category
+    return question
+
+
+def _typed_specials(qset, lines):
+    """(the other lines, unsaved special questions, errors) from typed lines."""
+    from .packet_parser import find_category
+    lines, found = special_questions.extract(lines, qset)
+    questions, errors = [], []
+    for item in found:
+        category = find_category(item.category, qset)
+        question = _special_from_text(qset, item.kind, item.text, category)
+        name = '{0} ("{1}")'.format(special_questions.kind_label(question),
+                                    _answer_preview(special_questions.headline(question)))
+        problem = special_questions.problem(question)
+        if problem is None and item.category and category is None:
+            problem = ('category', item.category,
+                       '"{0}" is not a category in this set.'.format(item.category))
+        if problem:
+            errors.append('{0}: {1}'.format(name, problem[2]))
+            continue
+        question.special_text = special_questions.format_text(question)
+        question.part_note = special_questions.part_shortfall(question, qset)
+        questions.append(question)
+    return lines, questions, errors
+
+
+def _uncategorized_errors(tossups, bonuses, specials=()):
     """Messages for parsed questions whose {Category - Subcategory} tag is
     missing or doesn't match the set's distribution. Empty list = all good."""
     errors = []
@@ -5850,6 +6087,10 @@ def _uncategorized_errors(tossups, bonuses):
             errors.append('Bonus {0} ("{1}") has no valid category tag. Add a '
                           '{{Category - Subcategory}} tag from this set\'s distribution '
                           'to one of its answer lines.'.format(i, _answer_preview(bs.part1_answer)))
+    for q in specials:
+        if q.category is None:
+            errors.append('{0} ("{1}") has no valid category tag.'.format(
+                special_questions.kind_label(q), _answer_preview(special_questions.headline(q))))
     return errors
 
 
@@ -5870,10 +6111,10 @@ def _typed_questions_done(request, qset_id, new_tossups, new_bonuses):
 
     messages.success(request, 'Your questions have been uploaded.', extra_tags='alert-box success')
     for tossup in new_tossups:
-        messages.success(request, format_html('View your tossup on <a href="/edit_tossup/{0}">{1}.</a>', tossup.id, html.unescape(get_answer_no_formatting(tossup.tossup_answer))), extra_tags='safe alert-box info')
+        messages.success(request, format_html('View your {2} on <a href="/edit_tossup/{0}">{1}.</a>', tossup.id, html.unescape(get_answer_no_formatting(tossup.tossup_answer)), special_questions.kind_label(tossup).lower()), extra_tags='safe alert-box info')
 
     for bonus in new_bonuses:
-        messages.success(request, format_html('View your bonus on <a href="/edit_bonus/{0}">{1}.</a>', bonus.id, html.unescape(get_answer_no_formatting(bonus.part1_answer))), extra_tags='safe alert-box info')
+        messages.success(request, format_html('View your {2} on <a href="/edit_bonus/{0}">{1}.</a>', bonus.id, html.unescape(get_answer_no_formatting(special_questions.headline(bonus))), special_questions.kind_label(bonus).lower()), extra_tags='safe alert-box info')
 
     return HttpResponseRedirect('/edit_question_set/{0}'.format(qset_id))
 
@@ -5936,6 +6177,7 @@ def complete_upload(request):
 
         num_tossups = int(request.POST['num-tossups'])
         num_bonuses = int(request.POST['num-bonuses'])
+        num_specials = int(request.POST.get('num-specials') or 0)
         categories = DistributionEntry.objects.filter(distribution=qset.distribution)
         questionTypes = QuestionType.objects.all()
 
@@ -5957,6 +6199,10 @@ def complete_upload(request):
                 if request.POST.get('bonus-category-{0}'.format(bs_num), '') not in valid_categories:
                     missing.append('Bonus {0} ("{1}")'.format(
                         bs_num + 1, _answer_preview(request.POST.get('bonus-answer1-{0}'.format(bs_num), ''))))
+            for num in range(num_specials):
+                if request.POST.get('special-category-{0}'.format(num), '') not in valid_categories:
+                    missing.append('"{0}"'.format(_answer_preview(
+                        request.POST.get('special-text-{0}'.format(num), ''))))
             if missing:
                 return render(request, 'failure.html', {
                     'message': 'Nothing was submitted. These questions need a '
@@ -6050,6 +6296,23 @@ def complete_upload(request):
                               'bonus-tags-{0}'.format(bs_num), is_tossup=False)
             new_bonuses.append(new_bonus)
 
+        enabled = {k.key for k in qset.enabled_special_kinds}
+        for num in range(num_specials):
+            kind = request.POST.get('special-kind-{0}'.format(num), '')
+            if kind not in enabled:
+                continue
+            label = request.POST.get('special-category-{0}'.format(num), '')
+            question = _special_from_text(
+                qset, kind, request.POST.get('special-text-{0}'.format(num), ''),
+                next((c for c in categories if '{0} - {1}'.format(c.category, c.subcategory) == label), None))
+            if special_questions.problem(question):
+                continue        # the preview only offers questions without one
+            question.author = user
+            question.save_question(edit_type=QUESTION_CREATE, changer=user)
+            is_tossup = isinstance(question, Tossup)
+            _apply_typed_tags(request, qset, question, 'special-tags-{0}'.format(num), is_tossup=is_tossup)
+            (new_tossups if is_tossup else new_bonuses).append(question)
+
         return _typed_questions_done(request, qset_id, new_tossups, new_bonuses)
 
     else:
@@ -6099,6 +6362,17 @@ def profile(request):
             {'form': form,
              'user': request.user.writer})
 
+def _search_kind_choices(question_sets, chosen=None):
+    """The special types a search page offers: ({set id: [kind keys]}, with
+    'all' for every set, [{'kind', 'on'}] for each type any set uses). `chosen` is
+    what was ticked, None before anything has been."""
+    by_set = special_questions.kinds_by_set(question_sets)
+    used = [k for k in special_questions.KINDS if any(k.key in keys for keys in by_set.values())]
+    if used:
+        by_set['all'] = [k.key for k in used]
+    return by_set, [{'kind': k, 'on': chosen is None or k.key in chosen} for k in used]
+
+
 @login_required()
 def search(request, passed_qset_id=None):
 
@@ -6117,6 +6391,9 @@ def search(request, passed_qset_id=None):
 
     if request.method == 'GET':
         categories_by_set, all_categories = _search_category_choices(question_sets)
+        kinds_by_set, kind_choices = _search_kind_choices(
+            question_sets, None if 'types_shown' not in request.GET
+            else [m.replace('qsub.', '') for m in request.GET.getlist('models')])
 
         if request.GET.dict() == {}:
 
@@ -6128,6 +6405,8 @@ def search(request, passed_qset_id=None):
                                                       if q_set else all_categories),
                                        'categories_by_set': categories_by_set,
                                        'all_categories': all_categories,
+                                       'kinds_by_set': kinds_by_set,
+                                       'kind_choices': kind_choices,
                                        'q_sets': question_sets,
                                        'selected_qset': q_set,
                                        'tossups_selected': 'checked',
@@ -6174,16 +6453,12 @@ def search(request, passed_qset_id=None):
                     set_ids = [qset.id]
 
                 questions = []
-                if 'qsub.tossup' in search_models:
-                    tu_qs = (Tossup.objects.filter(question_set_id__in=set_ids)
+                for _base, found in special_questions.search_querysets(
+                        [m.replace('qsub.', '') for m in search_models], 'types_shown' in request.GET):
+                    found = (found.filter(question_set_id__in=set_ids)
                              .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
                              .prefetch_related('category_tags'))
-                    questions += list(fulltext_filter(tu_qs, query, answers_only))
-                if 'qsub.bonus' in search_models:
-                    bs_qs = (Bonus.objects.filter(question_set_id__in=set_ids)
-                             .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
-                             .prefetch_related('category_tags'))
-                    questions += list(fulltext_filter(bs_qs, query, answers_only))
+                    questions += list(fulltext_filter(found, query, answers_only))
 
                 if search_category and search_category != 'All':
                     questions = [q for q in questions if str(q.category) == search_category]
@@ -6212,10 +6487,11 @@ def search(request, passed_qset_id=None):
                                                       else categories_by_set.get(qset.id, [])),
                                        'categories_by_set': categories_by_set,
                                        'all_categories': all_categories,
+                                       'kinds_by_set': kinds_by_set,
+                                       'kind_choices': kind_choices,
                                        'q_sets': question_sets,
                                        'result': result,
-                                       'tossup_count': sum(1 for q in result if isinstance(q, Tossup)),
-                                       'bonus_count': sum(1 for q in result if isinstance(q, Bonus)),
+                                       'tally': special_questions.tally(result),
                                        'search_term': query,
                                        'search_category': search_category,
                                        'answers_only': answers_only,
@@ -6289,6 +6565,7 @@ def advanced_search(request, passed_qset_id=None):
         total = len(results)
         results = results[:ADVANCED_SEARCH_ROW_LIMIT]
 
+    kinds_by_set, kind_choices = _search_kind_choices(question_sets)
     shown = {c['key'] for c in columns}
     response = render(request, 'search/advanced_search.html', {
         'user': user,
@@ -6297,6 +6574,8 @@ def advanced_search(request, passed_qset_id=None):
         'search_all': search_all,
         'params': params,
         'choices_by_set': adv.set_choices(question_sets),
+        'kinds_by_set': kinds_by_set,
+        'kind_choices': kind_choices,
         'flag_filters': adv.FLAG_FILTERS,
         'column_choices': [{'key': k, 'label': label, 'shown': k in shown}
                            for k, label in adv.all_columns()],
@@ -6306,8 +6585,7 @@ def advanced_search(request, passed_qset_id=None):
         'result': results,
         'total': total,
         'truncated': total > len(results),
-        'tossup_count': sum(1 for q in results if isinstance(q, Tossup)),
-        'bonus_count': sum(1 for q in results if isinstance(q, Bonus)),
+        'tally': special_questions.tally(results),
     })
     if params.getlist('col'):
         response.set_cookie('qx_adv_cols', ','.join(c['key'] for c in columns),
@@ -6379,6 +6657,7 @@ def quick_search(request, passed_qset_id=None):
 
     return render(request, 'quick_search.html', {
         'user': user,
+        'kind_choices': _search_kind_choices(QuestionSet.objects.filter(id__in=scope_ids))[1],
         'q_sets': accessible,
         'selected_qset': selected,
         'passed_q_set': passed_q_set,
@@ -6436,20 +6715,15 @@ def quick_search_results(request):
                   .order_by('question_set__name', 'packet__sort_order', 'packet__packet_name', 'question_number'))
 
     rows = []
-    if 'tossup' in types:
-        rows += [('tossup', t) for t in scoped(Tossup.objects.all())[:LIMIT + 1]]
-    if 'bonus' in types:
-        rows += [('bonus', b) for b in scoped(Bonus.objects.all())[:LIMIT + 1]]
+    for base, found in special_questions.search_querysets(types, 'types_shown' in request.GET):
+        rows += [(base, q) for q in scoped(found)[:LIMIT + 1]]
     truncated = len(rows) > LIMIT
     rows = rows[:LIMIT]
 
     def answer_preview(qtype, q):
         if qtype == 'tossup':
             return _grid_answer_preview(q.tossup_answer, 90)
-        return ' / '.join(filter(None, [
-            _grid_answer_preview(q.part1_answer, 30),
-            _grid_answer_preview(q.part2_answer, 30),
-            _grid_answer_preview(q.part3_answer, 30)]))
+        return _question_preview(q, 30)
 
     data = []
     for qtype, q in rows:
@@ -6459,6 +6733,7 @@ def quick_search_results(request):
             loc = '{0} · {1}'.format(q.question_set.name, loc)
         data.append({
             'type': qtype,
+            'label': special_questions.kind_label(q),
             'id': q.id,
             'answer': answer_preview(qtype, q),
             'category': str(q.category) if q.category_id else '',
@@ -6703,7 +6978,7 @@ def move_tossup(request, q_set_id, tossup_id):
     q_set = QuestionSet.objects.get(id=q_set_id)
     role = get_role_no_owner(user, q_set)
     
-    tossup = Tossup.objects.get(id=tossup_id)
+    tossup = Tossup.every.get(id=tossup_id)
     if (tossup is None or tossup.question_set != q_set):
         message = 'Invalid tossup'
         message_class = 'alert-box alert'
@@ -6818,7 +7093,7 @@ def move_bonus(request, q_set_id, bonus_id):
     q_set = QuestionSet.objects.get(id=q_set_id)
     role = get_role_no_owner(user, q_set)
 
-    bonus = Bonus.objects.get(id=bonus_id)
+    bonus = Bonus.every.get(id=bonus_id)
     if (bonus is None or bonus.question_set != q_set):
         message = 'Invalid bonus'
         message_class = 'alert-box alert'
@@ -7237,7 +7512,7 @@ def export_question(request, question_type, question_id, output_format):
 
     is_tossup = question_type == 'tossup'
     model = Tossup if is_tossup else Bonus
-    question = get_object_or_404(model, id=question_id)
+    question = get_object_or_404(model.every, id=question_id)
     qset = question.question_set
     user = request.user.writer
 
@@ -7260,7 +7535,7 @@ def export_question(request, question_type, question_id, output_format):
 
     # Name the file after the answerline, so a folder of these is readable.
     answer = get_answer_no_formatting(get_primary_answer(
-        question.tossup_answer if is_tossup else question.part1_answer))
+        special_questions.headline(question)))
     answer = html.unescape(answer or '').strip()[:60].strip()
     base = answer or '{0} {1}'.format(question_type.capitalize(), question.id)
     filename = re.sub(r'[\\/:*?"<>|\r\n\t]', '_', '{0} - {1}.json'.format(base, label))
@@ -7389,8 +7664,8 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
     if request.method == 'GET':
         if (role == 'editor'):
             if (output_format in ("csv", "tsv")):
-                tossups = Tossup.objects.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
-                bonuses = Bonus.objects.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
+                tossups = Tossup.every.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
+                bonuses = Bonus.every.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
 
                 if output_format == "tsv":
                     response = HttpResponse(content_type='text/tab-separated-values')
@@ -7401,6 +7676,7 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     response['Content-Disposition'] = 'attachment; filename="packet2.csv"'
                     csv_writer = unicodecsv.writer(response, encoding='utf-8', quoting=csv.QUOTE_ALL)
 
+                tossups, bonuses, special = special_questions.split(tossups, bonuses)
                 csv_writer.writerow(["Tossup Question", "Answer", "Category", "Author", "Edited", "Packet", "Question Number", "Comments","Id", "Editor", "Proofreader", "Read Carefully", "Tags"])
                 for tossup in tossups:
                     comment_string = build_comment_string(tossup_content_type_id, tossup.id)
@@ -7430,6 +7706,26 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                         proofreader_name = safe_name(bonus.proofreader)
 
                     csv_writer.writerow([q_text(bonus.leadin), q_text(bonus.part1_text), q_text(bonus.part1_answer), bonus.part1_difficulty, q_text(bonus.part2_text), q_text(bonus.part2_answer), bonus.part2_difficulty, q_text(bonus.part3_text), q_text(bonus.part3_answer), bonus.part3_difficulty, safe_category(bonus.category), bonus.author_real_name(), bonus.edited, safe_packet(bonus.packet), bonus.question_number, safe_text(comment_string), bonus.id, editor_name, proofreader_name, bonus.read_carefully, safe_text(build_tag_string(bonus))])
+
+                for kind, questions in special:
+                    columns = special_questions.sheet_columns(
+                        kind.key, max(special_questions.part_count(q) for q in questions))
+                    csv_writer.writerow([])
+                    csv_writer.writerow([heading for heading, _f in columns] + [
+                        "Category", "Author", "Edited", "Packet", "Question Number", "Comments", "Id",
+                        "Editor", "Proofreader", "Read Carefully", "Tags"])
+                    for q in questions:
+                        editor = q.credited_editor()
+                        csv_writer.writerow([q_text(getattr(q, field)) for _h, field in columns] + [
+                            safe_category(q.category), q.author_real_name(), q.edited, safe_packet(q.packet),
+                            q.question_number,
+                            safe_text(build_comment_string(
+                                tossup_content_type_id if kind.base == 'tossup' else bonus_content_type_id, q.id)),
+                            q.id,
+                            join_names([safe_name(w) for w in ([editor] if editor is not None else [])
+                                        + q.co_editor_list()]),
+                            safe_name(q.proofreader) if q.proofread else "",
+                            q.read_carefully, safe_text(build_tag_string(q))])
 
                 csv_writer.writerow([])
                 entries = qset.setwidedistributionentry_set.all()
@@ -7518,10 +7814,10 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     question, and every editor of at least one edited question, on
                     the whole set. Names are de-duplicated and sorted."""
                     writers, editors = {}, {}
-                    all_qs = (list(Tossup.objects.filter(question_set=qset)
+                    all_qs = (list(Tossup.every.filter(question_set=qset)
                                    .select_related(*QUESTION_LIST_RELATED)
                                    .prefetch_related(*QUESTION_LIST_PREFETCH)) +
-                              list(Bonus.objects.filter(question_set=qset)
+                              list(Bonus.every.filter(question_set=qset)
                                    .select_related(*QUESTION_LIST_RELATED)
                                    .prefetch_related(*QUESTION_LIST_PREFETCH)))
                     for q in all_qs:
@@ -7738,10 +8034,51 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     if include_comments:
                         attach_open_comments(document, p, bonus, bs_comment_ct)
 
+                def add_special_to_doc(document, question, prefix, ct):
+                    """A lightning round, related pair or single-part bonus, kept
+                    together like any other question."""
+                    p = document.add_paragraph()
+                    p.paragraph_format.keep_together = True
+                    p.paragraph_format.space_after = Pt(10)
+
+                    def write(text, **kwargs):
+                        add_qems_formatted_runs(p, safe_text(text), smart_quotes=smart_quotes,
+                                                quoted_guides=quoted_guides, **kwargs)
+
+                    if question.kind == special_questions.LIGHTNING:
+                        # Bold as a whole, so any bold in it would switch it off
+                        p.add_run(special_questions.plain(question.title)).bold = True
+                        _line_break(p)
+                        if question.leadin:
+                            write(question.leadin)
+                            _line_break(p)
+                    if prefix:
+                        p.add_run(prefix).bold = True
+                    for i, (label, text, answer) in enumerate(special_questions.pairs(question)):
+                        if i:
+                            _line_break(p)
+                        if label:
+                            p.add_run(label + ' ').bold = True
+                        if i == 0 and question.kind == special_questions.RELATED:
+                            write(text, all_power=question.is_all_power(),
+                                  allow_superpower=question.superpower_enabled())
+                        else:
+                            write(text)
+                        _line_break(p)
+                        p.add_run("ANSWER: ")
+                        write(answer, is_answer=True)
+                    meta = question_meta(question)
+                    if meta:
+                        _line_break(p)
+                        p.add_run(meta)
+                    if include_comments:
+                        attach_open_comments(document, p, question, ct)
+
                 def add_careful_notes_to_doc(document, tossup_qs, bonus_qs):
                     """At the top of a packet, list the answer lines flagged
                     "read answer carefully" so the moderator is warned."""
                     flagged = []
+                    tossup_qs, bonus_qs, special = special_questions.split(tossup_qs, bonus_qs)
                     for t in tossup_qs:
                         if getattr(t, 'read_carefully', False):
                             flagged.append(('Tossup', t.question_number, t.tossup_answer))
@@ -7749,6 +8086,11 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                         if getattr(b, 'read_carefully', False):
                             ans = ' / '.join(filter(None, [b.part1_answer, b.part2_answer, b.part3_answer]))
                             flagged.append(('Bonus', b.question_number, ans))
+                    for kind, questions in special:
+                        for q in questions:
+                            if q.read_carefully:
+                                flagged.append((kind.label, q.question_number,
+                                                ' / '.join(special_questions.answers(q))))
                     if not flagged:
                         return
                     head = document.add_paragraph()
@@ -7768,30 +8110,55 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     document.save(buf)
                     return buf.getvalue()
 
-                def write_all_questions_to_doc(document, tossup_qs, bonus_qs):
+                def write_all_questions_to_doc(document, tossup_qs, bonus_qs, packet=None):
                     """Write a packet's questions to a document: tossups then
                     bonuses, or interlaced (tossup 1, bonus 1, tossup 2, …) when
-                    the export asked for it. Accepts a queryset or a list."""
-                    if interlace:
-                        write_interlaced_to_doc(document, tossup_qs, bonus_qs)
+                    the export asked for it, then any special types under headings
+                    of their own. A custom set's packet goes section by section.
+                    Accepts a queryset or a list."""
+                    tossup_qs, bonus_qs, special = special_questions.split(tossup_qs, bonus_qs)
+                    blocks = (packet_structure.arrange(qset, tossup_qs, bonus_qs, special)
+                              if packet is not None and packet.packet_name != EXTRAS_PACKET_NAME else None)
+                    if blocks is None:
+                        write_block_to_doc(document, tossup_qs, bonus_qs, special, bool(special), 2)
                         return
+                    for block in blocks:
+                        document.add_heading(block['heading'], level=2)
+                        write_block_to_doc(document, block['tossups'], block['bonuses'], block['special'],
+                                           block['mixed'], 3)
+
+                def write_block_to_doc(document, tossup_qs, bonus_qs, special, labelled, level):
+                    if interlace:
+                        write_interlaced_to_doc(document, tossup_qs, bonus_qs, level)
+                    else:
+                        write_grouped_to_doc(document, tossup_qs, bonus_qs, labelled, level)
+                    for kind, questions in special:
+                        if labelled:
+                            document.add_heading(special_questions.heading(kind, questions), level=level)
+                        ct = tu_comment_ct if kind.base == 'tossup' else bs_comment_ct
+                        for i, q in enumerate(questions, 1):
+                            add_special_to_doc(document, q, special_questions.number_prefix(
+                                q, q.question_number or i, len(questions) == 1), ct)
+
+                def write_grouped_to_doc(document, tossup_qs, bonus_qs, labelled=False, level=2):
+                    """All the tossups, then all the bonuses."""
                     # Only label the sections when there are two of them: a
                     # lone "Tossups" heading implies bonuses somewhere else.
-                    label = bool(tossup_qs) and bool(bonus_qs)
+                    label = labelled or (bool(tossup_qs) and bool(bonus_qs))
                     if tossup_qs:
                         if label:
-                            document.add_heading('Tossups', level=2)
+                            document.add_heading('Tossups', level=level)
                         for i, tossup in enumerate(tossup_qs, 1):
                             num = tossup.question_number if tossup.question_number else i
                             add_tossup_to_doc(document, tossup, num)
                     if bonus_qs:
                         if label:
-                            document.add_heading('Bonuses', level=2)
+                            document.add_heading('Bonuses', level=level)
                         for i, bonus in enumerate(bonus_qs, 1):
                             num = bonus.question_number if bonus.question_number else i
                             add_bonus_to_doc(document, bonus, num)
 
-                def write_interlaced_to_doc(document, tossup_qs, bonus_qs):
+                def write_interlaced_to_doc(document, tossup_qs, bonus_qs, level=2):
                     """Tossup 1, bonus 1, tossup 2, bonus 2 … — the order they're
                     read at a tournament. Pairs by position, and once one kind
                     runs out the rest of the other simply follow."""
@@ -7799,7 +8166,8 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     bonuses = list(bonus_qs)
                     if not tossups and not bonuses:
                         return
-                    document.add_heading('Questions', level=2)
+                    if level == 2:      # a section has its own heading
+                        document.add_heading('Questions', level=2)
                     for i in range(max(len(tossups), len(bonuses))):
                         if i < len(tossups):
                             tossup = tossups[i]
@@ -7818,21 +8186,21 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                         if pkt_i > 0:
                             document.add_page_break()
                         document.add_heading('{0} {1}'.format(qset.name, packet.packet_name), level=1)
-                        tossups = list(Tossup.objects.filter(
+                        tossups = list(Tossup.every.filter(
                             packet=packet, question_set=qset
                         ).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
-                        bonuses = list(Bonus.objects.filter(
+                        bonuses = list(Bonus.every.filter(
                             packet=packet, question_set=qset
                         ).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
                         add_front_matter_to_doc(document, packet, first=(pkt_i == 0))
                         add_careful_notes_to_doc(document, tossups, bonuses)
-                        write_all_questions_to_doc(document, tossups, bonuses)
+                        write_all_questions_to_doc(document, tossups, bonuses, packet)
 
                     # Unpacketed questions
-                    unpacketed_tossups = Tossup.objects.filter(
+                    unpacketed_tossups = Tossup.every.filter(
                         packet__isnull=True, question_set=qset
                     ).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number')
-                    unpacketed_bonuses = Bonus.objects.filter(
+                    unpacketed_bonuses = Bonus.every.filter(
                         packet__isnull=True, question_set=qset
                     ).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number')
                     if unpacketed_tossups.exists() or unpacketed_bonuses.exists():
@@ -7849,8 +8217,8 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
 
                 elif output_format == "docx-by-category":
                     # Collect top-level categories
-                    all_tossups = Tossup.objects.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
-                    all_bonuses = Bonus.objects.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
+                    all_tossups = Tossup.every.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
+                    all_bonuses = Bonus.every.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
 
                     categories = set()
                     has_uncategorized = False
@@ -7916,14 +8284,14 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
 
                     if only_packet is not None:
                         tus, bos = [list(
-                            model.objects.filter(packet=only_packet, question_set=qset)
+                            model.every.filter(packet=only_packet, question_set=qset)
                             .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
                             .order_by('question_number')) for model in (Tossup, Bonus)]
                         document = new_docx()
                         document.add_heading('{0} {1}'.format(qset.name, only_packet.packet_name), level=1)
                         add_front_matter_to_doc(document, only_packet, first=(packets[0] == only_packet))
                         add_careful_notes_to_doc(document, tus, bos)
-                        write_all_questions_to_doc(document, tus, bos)
+                        write_all_questions_to_doc(document, tus, bos, only_packet)
                         return one_file(
                             save_docx_bytes(document),
                             'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx')
@@ -7931,13 +8299,22 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     packet_tus, packet_bos = [], []
                     for packet in packets:
                         packet_tus.append(list(
-                            Tossup.objects.filter(packet=packet, question_set=qset)
+                            Tossup.every.filter(packet=packet, question_set=qset)
                             .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
                             .order_by('question_number')))
                         packet_bos.append(list(
-                            Bonus.objects.filter(packet=packet, question_set=qset)
+                            Bonus.every.filter(packet=packet, question_set=qset)
                             .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
                             .order_by('question_number')))
+
+                    # The matrix has a sheet per type; the documents take them all.
+                    every_tus, every_bos, packet_special = packet_tus, packet_bos, []
+                    packet_tus, packet_bos = [], []
+                    for tus, bos in zip(every_tus, every_bos):
+                        tus, bos, special = special_questions.split(tus, bos)
+                        packet_tus.append(tus)
+                        packet_bos.append(bos)
+                        packet_special.append({kind.key: questions for kind, questions in special})
 
                     # Build answer matrix workbook from the actual packets
                     wb = Workbook()
@@ -7988,14 +8365,34 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     for col_idx in range(1, max_bo + 2):
                         ws_bo.column_dimensions[ws_bo.cell(row=1, column=col_idx).column_letter].width = 24
 
+                    for kind in special_questions.KINDS:
+                        widest = max((len(p.get(kind.key, [])) for p in packet_special), default=0)
+                        if not widest:
+                            continue
+                        # A sheet name holds at most 31 characters
+                        ws = wb.create_sheet('Related Pair Answers' if kind.key == special_questions.RELATED
+                                             else '{0} Answers'.format(kind.label))
+                        ws.cell(row=1, column=1, value="Packet").font = header_font
+                        for col in range(1, widest + 1):
+                            ws.cell(row=1, column=col + 1, value=col).font = header_font
+                        for pkt_idx, (packet, questions) in enumerate(zip(packets, packet_special)):
+                            ws.cell(row=pkt_idx + 2, column=1, value=packet.packet_name).font = header_font
+                            for q_idx, q in enumerate(questions.get(kind.key, [])):
+                                cell = ws.cell(row=pkt_idx + 2, column=q_idx + 2, value=' / '.join(
+                                    get_answer_no_formatting(get_primary_answer(a)).strip()
+                                    for a in special_questions.answers(q)))
+                                cell.alignment = wrap
+                        for col_idx in range(1, widest + 2):
+                            ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 24
+
                     # Unpacketed questions (if any) go into a trailing document,
                     # kept out of the per-packet answer matrix.
                     unpacketed_tus = list(
-                        Tossup.objects.filter(packet__isnull=True, question_set=qset)
+                        Tossup.every.filter(packet__isnull=True, question_set=qset)
                         .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
                         .order_by('question_number'))
                     unpacketed_bos = list(
-                        Bonus.objects.filter(packet__isnull=True, question_set=qset)
+                        Bonus.every.filter(packet__isnull=True, question_set=qset)
                         .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
                         .order_by('question_number'))
 
@@ -8006,7 +8403,7 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     zip_buf = io.BytesIO()
                     with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
                         used_names = set()
-                        for pkt_i, (packet, tus, bos) in enumerate(zip(packets, packet_tus, packet_bos)):
+                        for pkt_i, (packet, tus, bos) in enumerate(zip(packets, every_tus, every_bos)):
                             document = new_docx()
                             document.add_heading(
                                 '{0} {1}'.format(qset.name, packet.packet_name), level=1)
@@ -8014,7 +8411,7 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                             # the credits -- the first packet's version on the first.
                             add_front_matter_to_doc(document, packet, first=(pkt_i == 0))
                             add_careful_notes_to_doc(document, tus, bos)
-                            write_all_questions_to_doc(document, tus, bos)
+                            write_all_questions_to_doc(document, tus, bos, packet)
                             base = _safe_filename(packet.packet_name)
                             fname = base
                             n = 2
@@ -8078,9 +8475,9 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                                sorted(Packet.objects.filter(question_set=qset), key=_packet_sort_key)):
                     groups.append((
                         packet.packet_name,
-                        list(Tossup.objects.filter(packet=packet, question_set=qset)
+                        list(Tossup.every.filter(packet=packet, question_set=qset)
                              .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number')),
-                        list(Bonus.objects.filter(packet=packet, question_set=qset)
+                        list(Bonus.every.filter(packet=packet, question_set=qset)
                              .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))))
                 if only_packet is not None:
                     name, tus, bos = groups[0]
@@ -8090,10 +8487,10 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                     return one_file(json.dumps(payload, ensure_ascii=False, indent=2), 'application/json',
                                     'json', ' - YAPP2' if yapp_version >= 2 else ' - YAPP')
                 unpacketed_tus = list(
-                    Tossup.objects.filter(packet__isnull=True, question_set=qset)
+                    Tossup.every.filter(packet__isnull=True, question_set=qset)
                     .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
                 unpacketed_bos = list(
-                    Bonus.objects.filter(packet__isnull=True, question_set=qset)
+                    Bonus.every.filter(packet__isnull=True, question_set=qset)
                     .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
                 if unpacketed_tus or unpacketed_bos:
                     groups.append(('Unpacketed', unpacketed_tus, unpacketed_bos))
@@ -8157,13 +8554,13 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                 for packet in packets_in_order:
                     groups.append((
                         packet.packet_name,
-                        list(Tossup.objects.filter(packet=packet, question_set=qset)
+                        list(Tossup.every.filter(packet=packet, question_set=qset)
                              .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number')),
-                        list(Bonus.objects.filter(packet=packet, question_set=qset)
+                        list(Bonus.every.filter(packet=packet, question_set=qset)
                              .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))))
-                unp_tu = list(Tossup.objects.filter(packet__isnull=True, question_set=qset)
+                unp_tu = list(Tossup.every.filter(packet__isnull=True, question_set=qset)
                               .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
-                unp_bo = list(Bonus.objects.filter(packet__isnull=True, question_set=qset)
+                unp_bo = list(Bonus.every.filter(packet__isnull=True, question_set=qset)
                               .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH).order_by('question_number'))
                 if only_packet is None and (unp_tu or unp_bo):
                     groups.append(('Unpacketed', unp_tu, unp_bo))
@@ -8172,9 +8569,9 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                 credits = None
                 if pdf_opts['credits']:
                     writers, editors = {}, {}
-                    for q in (list(Tossup.objects.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED)
+                    for q in (list(Tossup.every.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED)
                                    .prefetch_related(*QUESTION_LIST_PREFETCH)) +
-                              list(Bonus.objects.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED)
+                              list(Bonus.every.filter(question_set=qset).select_related(*QUESTION_LIST_RELATED)
                                    .prefetch_related(*QUESTION_LIST_PREFETCH))):
                         for name in q.author_names():
                             name = html.unescape(name).strip()
@@ -8206,7 +8603,9 @@ def _export_question_set(request, qset, output_format, role, only_packet=None):
                         note = (packet.header_note or '').strip() if packet is not None else ''
                         pdf_bytes = pdf_export.build_packetized_pdf(
                             qset.name, [group], pdf_opts, credits=credits,
-                            front_matter=[t for t in (written, note) if t])
+                            front_matter=[t for t in (written, note) if t],
+                            structured_by=(qset if packet is not None and
+                                           packet.packet_name != EXTRAS_PACKET_NAME else None))
                         if only_packet is not None:
                             return one_file(pdf_bytes, 'application/pdf', 'pdf')
                         base = _safe_filename(group[0])
@@ -8261,7 +8660,7 @@ def restore_tossup(request):
     if request.method == 'POST':
         th_id = request.POST['th_id']
         tossup_history = TossupHistory.objects.filter(id=th_id).first()
-        tossup = (Tossup.objects.filter(
+        tossup = (Tossup.every.filter(
             question_history=tossup_history.question_history).first()
             if tossup_history is not None else None)
         if (tossup_history is None or tossup is None):
@@ -8269,13 +8668,15 @@ def restore_tossup(request):
             message_class = 'alert-box warning'
         else:
             if _may_edit_question(user, tossup):
-                tossup = Tossup.objects.get(question_history=tossup_history.question_history)
+                tossup = Tossup.every.get(question_history=tossup_history.question_history)
                 if (tossup is None):
                     message = 'Invalid tossup restoration!'
                     message_class = 'alert-box warning'
                 else:
                     tossup.tossup_answer = tossup_history.tossup_answer
                     tossup.tossup_text = tossup_history.tossup_text
+                    tossup.bonus_text = tossup_history.bonus_text
+                    tossup.bonus_answer = tossup_history.bonus_answer
                     tossup.save_question(edit_type=QUESTION_RESTORE, changer=user)
                     cache.clear()
                     message = 'Successfully restored question'
@@ -8297,7 +8698,7 @@ def restore_bonus(request):
     if request.method == 'POST':
         bh_id = request.POST['bh_id']
         bonus_history = BonusHistory.objects.filter(id=bh_id).first()
-        bonus = (Bonus.objects.filter(
+        bonus = (Bonus.every.filter(
             question_history=bonus_history.question_history).first()
             if bonus_history is not None else None)
         if (bonus_history is None or bonus is None):
@@ -8305,7 +8706,7 @@ def restore_bonus(request):
             message_class = 'alert-box warning'
         else:
             if _may_edit_question(user, bonus):
-                bonus = Bonus.objects.get(question_history=bonus_history.question_history)
+                bonus = Bonus.every.get(question_history=bonus_history.question_history)
                 if (bonus is None):
                     message = 'Invalid bonus restoration!'
                     message_class = 'alert-box warning'
@@ -8318,6 +8719,8 @@ def restore_bonus(request):
                     bonus.part2_answer = bonus_history.part2_answer
                     bonus.part3_text = bonus_history.part3_text
                     bonus.part3_answer = bonus_history.part3_answer
+                    bonus.title = bonus_history.title
+                    bonus.extra_parts = bonus_history.extra_parts
                     bonus.save_question(edit_type=QUESTION_RESTORE, changer=user)
                     cache.clear()
                     message = 'Successfully restored question'
@@ -8332,7 +8735,7 @@ def restore_bonus(request):
 def tossup_history(request, tossup_id):
     user = request.user.writer
     if request.method == 'GET':
-        tossup = Tossup.objects.get(id=tossup_id)
+        tossup = Tossup.every.get(id=tossup_id)
         if (tossup is None):
             message = 'Invalid tossup'
             message_class = 'alert-box alert'
@@ -8381,7 +8784,7 @@ def tossup_history(request, tossup_id):
 def bonus_history(request, bonus_id):
     user = request.user.writer
     if request.method == 'GET':
-        bonus = Bonus.objects.get(id=bonus_id)
+        bonus = Bonus.every.get(id=bonus_id)
         if (bonus is None):
             message = 'Invalid bonus'
             message_class = 'alert-box alert'
@@ -8436,6 +8839,7 @@ def convert_tossup(request):
 
     if request.method == 'POST':
         tossup_id = request.POST['tossup_id']
+        # Only an ordinary tossup has a bonus to turn into
         tossup = Tossup.objects.filter(id=tossup_id).first()
         if (tossup is None):
             message = 'Invalid tossup!'
@@ -8522,6 +8926,7 @@ def questions_remaining(request, qset_id):
 
     return render(request, 'questions_remaining.html',
                              {'user': user,
+                              'special_progress': special_questions.progress(qset),
                               'set_status': set_status,
                               'set_pct_complete': '{0:0.2f}%'.format(set_pct_complete),
                               'set_pct_progress_bar': '{0:0.0f}%'.format(set_pct_complete),
@@ -8529,6 +8934,16 @@ def questions_remaining(request, qset_id):
                               'bs_needed': bs_needed,
                               'qset': qset,
                               'message': message})
+
+def _tag_row_answer(question):
+    """A question's answers for the tag pages, the required words marked."""
+    if question.kind == special_questions.LIGHTNING:
+        return _formatted_answer_preview(question.title)
+    answers = special_questions.answers(question)
+    if len(answers) == 1:
+        return _formatted_answer_preview(answers[0])
+    return mark_safe(' / '.join(filter(None, [_formatted_answer_preview(a, 20) for a in answers])))
+
 
 def _tag_question_counts(qset):
     """{tag id: questions in this set carrying it}, for tossups and for
@@ -8539,7 +8954,7 @@ def _tag_question_counts(qset):
                         (CategoryTag.bonuses.through, 'bonus')):
         out.append(dict(through.objects
                         .filter(categorytag__question_set=qset,
-                                **{fk + '__question_set': qset})
+                                **{fk + '__question_set': qset, fk + '__kind': ''})
                         .values_list('categorytag_id')
                         .annotate(n=Count('id'))
                         .values_list('categorytag_id', 'n')))
@@ -8685,9 +9100,9 @@ def _bulk_change_lists(qset):
     authors, categories, packets and comments loaded in a handful of queries.
     Rendering the rows straight from querysets cost six queries per question,
     which on a 10,000-question set ran past the server's request timeout."""
-    tossups = list(Tossup.objects.filter(question_set=qset).order_by('-id')
+    tossups = list(Tossup.every.filter(question_set=qset).order_by('-id')
                    .select_related(*QUESTION_LIST_RELATED))
-    bonuses = list(Bonus.objects.filter(question_set=qset).order_by('-id')
+    bonuses = list(Bonus.every.filter(question_set=qset).order_by('-id')
                    .select_related(*QUESTION_LIST_RELATED))
     attach_question_comments({t.id: t for t in tossups}, {b.id: b for b in bonuses})
     return {'tossups': tossups, 'bonuses': bonuses}
@@ -8740,7 +9155,7 @@ def bulk_change_set(request, qset_id):
 
                 if (tu_checked_name in request.POST):
                     tu_id = request.POST[tu_id_name]
-                    tossup = Tossup.objects.filter(id=tu_id, question_set=qset).first()
+                    tossup = Tossup.every.filter(id=tu_id, question_set=qset).first()
                     if tossup is None:
                         continue
                     change_tossups.append(tossup)
@@ -8752,7 +9167,7 @@ def bulk_change_set(request, qset_id):
 
                 if (bs_checked_name in request.POST):
                     bs_id = request.POST[bs_id_name]
-                    bonus = Bonus.objects.filter(id=bs_id, question_set=qset).first()
+                    bonus = Bonus.every.filter(id=bs_id, question_set=qset).first()
                     if bonus is None:
                         continue
                     change_bonuses.append(bonus)
@@ -8951,7 +9366,7 @@ def bulk_change_author(request, qset_id):
         for tu_num in range(num_tossups):
             tu_id_name = 'tossup-id-{0}'.format(tu_num)
             tu_id = request.POST[tu_id_name]
-            tossup = Tossup.objects.filter(id=tu_id, question_set=qset).first()
+            tossup = Tossup.every.filter(id=tu_id, question_set=qset).first()
             if tossup is None:
                 continue
             tossup.author = new_author
@@ -8960,7 +9375,7 @@ def bulk_change_author(request, qset_id):
         for bs_num in range(num_bonuses):
             bs_id_name = 'bonus-id-{0}'.format(bs_num)
             bs_id = request.POST[bs_id_name]
-            bonus = Bonus.objects.filter(id=bs_id, question_set=qset).first()
+            bonus = Bonus.every.filter(id=bs_id, question_set=qset).first()
             if bonus is None:
                 continue
             bonus.author = new_author
@@ -9003,24 +9418,21 @@ def bulk_change_packet(request, qset_id):
             message = 'Could not change packet'
             return HttpResponseRedirect('/failure.html/')
 
-        # TODO: We may want to clear the numbers from these questions in the future
         for tu_num in range(num_tossups):
             tu_id_name = 'tossup-id-{0}'.format(tu_num)
             tu_id = request.POST[tu_id_name]
-            tossup = Tossup.objects.filter(id=tu_id, question_set=qset).first()
+            tossup = Tossup.every.filter(id=tu_id, question_set=qset).first()
             if tossup is None:
                 continue
-            tossup.packet = new_packet
-            tossup.save()
+            _move_to_packet(tossup, new_packet)
 
         for bs_num in range(num_bonuses):
             bs_id_name = 'bonus-id-{0}'.format(bs_num)
             bs_id = request.POST[bs_id_name]
-            bonus = Bonus.objects.filter(id=bs_id, question_set=qset).first()
+            bonus = Bonus.every.filter(id=bs_id, question_set=qset).first()
             if bonus is None:
                 continue
-            bonus.packet = new_packet
-            bonus.save()
+            _move_to_packet(bonus, new_packet)
 
         message = 'Successfully changed packet'
         message_class = 'alert-box success'
@@ -9063,7 +9475,7 @@ def bulk_move_question(request, qset_id):
         for tu_num in range(num_tossups):
             tu_id_name = 'tossup-id-{0}'.format(tu_num)
             tu_id = request.POST[tu_id_name]
-            tossup = Tossup.objects.filter(id=tu_id, question_set=qset).first()
+            tossup = Tossup.every.filter(id=tu_id, question_set=qset).first()
             if tossup is None:
                 continue
 
@@ -9080,7 +9492,7 @@ def bulk_move_question(request, qset_id):
         for bs_num in range(num_bonuses):
             bs_id_name = 'bonus-id-{0}'.format(bs_num)
             bs_id = request.POST[bs_id_name]
-            bonus = Bonus.objects.filter(id=bs_id, question_set=qset).first()
+            bonus = Bonus.every.filter(id=bs_id, question_set=qset).first()
             if bonus is None:
                 continue
 
@@ -9224,9 +9636,9 @@ def contributor(request, qset_id, writer_id):
 
     # Loaded once with everything the rows show; per-row lookups cost six
     # queries a question, minutes on a set of thousands.
-    tossups = list(Tossup.objects.filter(question_set=qset, author=writer)
+    tossups = list(Tossup.every.filter(question_set=qset, author=writer)
                    .select_related(*QUESTION_LIST_RELATED))
-    bonuses = list(Bonus.objects.filter(question_set=qset, author=writer)
+    bonuses = list(Bonus.every.filter(question_set=qset, author=writer)
                    .select_related(*QUESTION_LIST_RELATED))
     attach_question_comments({t.id: t for t in tossups}, {b.id: b for b in bonuses})
 
@@ -9366,7 +9778,11 @@ def packetize_set(request, qset_id):
             num_packets = int(request.POST.get('num_packets', qset.num_packets))
             tossups_per_packet = int(request.POST.get('tossups_per_packet', qset.tossups_per_packet))
             bonuses_per_packet = int(request.POST.get('bonuses_per_packet', qset.bonuses_per_packet))
-            if num_packets < 1 or tossups_per_packet < 1 or bonuses_per_packet < 1:
+            if qset.packet_structure:
+                tossups_per_packet, bonuses_per_packet = qset.tossups_per_packet, qset.bonuses_per_packet
+            elif tossups_per_packet < 1 or bonuses_per_packet < 1:
+                raise ValueError('Packet counts must be positive')
+            if num_packets < 1:
                 raise ValueError('Packet counts must be positive')
 
             # A per-packet distribution writes the quotas itself; the page
@@ -9431,6 +9847,14 @@ def packetize_set(request, qset_id):
                               'report': report,
                               'message': message,
                               'message_class': message_class})
+
+def _question_preview(question, part_limit=20):
+    """A bonus's answers on one line, or whatever its special type is known by."""
+    if getattr(question, 'kind', '') == special_questions.LIGHTNING:
+        return _grid_answer_preview(question.title)
+    return ' / '.join(filter(None, [_grid_answer_preview(a, part_limit)
+                                    for a in special_questions.answers(question)]))
+
 
 def _grid_answer_preview(text, limit=45):
     # Decode HTML entities (imported answers store apostrophes as &#x27; etc.);
@@ -9527,6 +9951,10 @@ def _packet_neighbors(question, qtype):
                   .only('id', 'question_number', 'tossup_answer' if kind == 'tossup' else 'part1_answer')
                   .order_by('question_number', 'id')):
             sequence.append((kind, q))
+    ordinary = len(sequence)
+    for special in packet.question_set.special_kinds:
+        sequence += [(special.base, q) for q in special.questions(packet=packet)
+                     .order_by('question_number', 'id')]
 
     position = next((i for i, (kind, q) in enumerate(sequence)
                      if kind == qtype and q.id == question.id), None)
@@ -9537,11 +9965,14 @@ def _packet_neighbors(question, qtype):
         if index < 0 or index >= len(sequence):
             return None
         kind, q = sequence[index]
-        answer = q.tossup_answer if kind == 'tossup' else q.part1_answer
+        # Naming the type reads a deferred column, so only when there are any
+        named = special_questions.kind_label(q) if index >= ordinary else kind
+        answer = (special_questions.headline(q) if index >= ordinary
+                  else q.tossup_answer if kind == 'tossup' else q.part1_answer)
         return {
             'url': '/edit_{0}/{1}/'.format(kind, q.id),
             'label': _grid_answer_preview(answer, 40) or 'Untitled',
-            'qtype': kind,
+            'qtype': named,
             'number': q.question_number,
         }
 
@@ -9615,10 +10046,10 @@ def _grid_cell_payload(question, qtype, tag_names=None, warnings=None):
     if qtype == 'tossup':
         answer = _grid_answer_preview(question.tossup_answer)
     else:
-        answer = ' / '.join(filter(None, [
-            _grid_answer_preview(question.part1_answer, 20),
-            _grid_answer_preview(question.part2_answer, 20),
-            _grid_answer_preview(question.part3_answer, 20)]))
+        answer = _question_preview(question)
+    if qtype in special_questions.BY_KEY:
+        # Its page, tags and rules go by the model it is stored as
+        qtype = special_questions.BY_KEY[qtype].base
     return {
         'id': question.id,
         'answer': answer,
@@ -9640,9 +10071,11 @@ def _per_packet_target(qset, qtype):
     carries tiebreakers — so prefer it, ignoring implausible totals (an
     imported distribution can hold whole-set counts). Otherwise fall back to
     the set's packetization setting, then to 20."""
+    if qtype in special_questions.BY_KEY:
+        return special_questions.BY_KEY[qtype].per_packet(qset)
     configured = qset.tossups_per_packet if qtype == 'tossup' else qset.bonuses_per_packet
     if qset.per_packet_distribution:
-        return configured or 20
+        return packet_structure.per_packet(qset, qtype)
     field = 'min_tossups' if qtype == 'tossup' else 'min_bonuses'
     total = 0
     if qset.distribution_id:
@@ -9693,8 +10126,7 @@ def packet_grid(request, qset_id):
     tag_names = _tag_names_by_question(qset)
     warnings = constraint_violation_map(qset)
 
-    def build_rows(question_model, preview_func, edit_url, target_rows=0):
-        qtype = 'tossup' if question_model is Tossup else 'bonus'
+    def build_rows(qtype, target_rows=0):
         vacancies = {(v.packet_id, v.question_number): v.category
                      for v in PacketSlotVacancy.objects.filter(question_set=qset, question_type=qtype)}
         # What the set's packetization template plans for each slot, if it
@@ -9706,7 +10138,7 @@ def packet_grid(request, qset_id):
         max_num = 0
         # Order by number so a duplicate's FIRST holder keeps the slot and the
         # later one is surfaced as unplaced (deterministic, not random).
-        for question in (question_model.objects.filter(question_set=qset, packet__in=packets)
+        for question in (special_questions.slot_questions(qtype).filter(question_set=qset, packet__in=packets)
                          .select_related('category', 'packet').order_by('question_number', 'id')):
             number = question.question_number or 0
             cell = _grid_cell_payload(question, qtype, tag_names, warnings)
@@ -9739,7 +10171,7 @@ def packet_grid(request, qset_id):
             rows.append({'num': number, 'cells': cells, 'spare': number > last_real})
         return rows, unplaced
 
-    def build_category_rows(question_model, per_packet):
+    def build_category_rows(qtype, per_packet):
         """The grid laid out by category instead of by number: a block of rows
         for each top-level category, and down each packet's column in that
         block its questions in sub-category order -- so the American
@@ -9750,11 +10182,10 @@ def packet_grid(request, qset_id):
         the packet's first free number, which is what lets the page move and
         swap from this view with the ordinary calls. The order within a
         packet is not this view's to show, or to change."""
-        qtype = 'tossup' if question_model is Tossup else 'bonus'
         by_top = {}
         taken = {p.id: set() for p in packets}
         unplaced = []
-        for question in (question_model.objects.filter(question_set=qset, packet__in=packets)
+        for question in (special_questions.slot_questions(qtype).filter(question_set=qset, packet__in=packets)
                          .select_related('category', 'packet').order_by('question_number', 'id')):
             number = question.question_number or 0
             cell = _grid_cell_payload(question, qtype, tag_names, warnings)
@@ -9792,40 +10223,38 @@ def packet_grid(request, qset_id):
         return rows, unplaced
 
     if by_category:
-        tossup_rows, unplaced_tu = build_category_rows(Tossup, tu_per_packet)
+        tossup_rows, unplaced_tu = build_category_rows('tossup', tu_per_packet)
         bonus_rows, unplaced_bs = (([], []) if qset.tossups_only
-                                   else build_category_rows(Bonus, bs_per_packet))
+                                   else build_category_rows('bonus', bs_per_packet))
     else:
-        tossup_rows, unplaced_tu = build_rows(
-            Tossup, lambda t: _grid_answer_preview(t.tossup_answer), '/edit_tossup/',
-            target_rows=tu_per_packet)
-        bonus_rows, unplaced_bs = build_rows(
-            Bonus, lambda b: ' / '.join(filter(None, [
-                _grid_answer_preview(b.part1_answer, 20),
-                _grid_answer_preview(b.part2_answer, 20),
-                _grid_answer_preview(b.part3_answer, 20)])), '/edit_bonus/',
-            target_rows=bs_per_packet)
+        tossup_rows, unplaced_tu = build_rows('tossup', target_rows=tu_per_packet)
+        bonus_rows, unplaced_bs = build_rows('bonus', target_rows=bs_per_packet)
 
-    def build_unpacketized(question_model, preview_func):
+    def build_unpacketized(qtype, base, preview_func):
         items = []
-        for question in (question_model.objects.filter(question_set=qset, packet=None)
+        for question in (special_questions.slot_questions(qtype).filter(question_set=qset, packet=None)
                          .select_related('category').order_by('id')):
             items.append({
                 'id': question.id,
                 'answer': preview_func(question),
                 'category': html.unescape(str(question.category)) if question.category else '',
-                'edit_url': '/edit_{0}/{1}/'.format(
-                    'tossup' if question_model is Tossup else 'bonus', question.id),
+                'edit_url': '/edit_{0}/{1}/'.format(base, question.id),
             })
         return items
 
     unpacketized_tu = build_unpacketized(
-        Tossup, lambda t: _grid_answer_preview(t.tossup_answer))
-    unpacketized_bs = build_unpacketized(
-        Bonus, lambda b: ' / '.join(filter(None, [
-            _grid_answer_preview(b.part1_answer, 20),
-            _grid_answer_preview(b.part2_answer, 20),
-            _grid_answer_preview(b.part3_answer, 20)])))
+        'tossup', 'tossup', lambda t: _grid_answer_preview(t.tossup_answer))
+    unpacketized_bs = build_unpacketized('bonus', 'bonus', _question_preview)
+
+    # Each special type the set uses is a grid of its own under the bonuses.
+    special_grids = []
+    for kind in qset.special_kinds:
+        rows, unplaced = (build_category_rows(kind.key, float('inf')) if by_category
+                          else build_rows(kind.key, target_rows=kind.room(qset)))
+        special_grids.append({
+            'kind': kind, 'rows': rows, 'unplaced': unplaced, 'per_packet': kind.per_packet(qset),
+            'noun': kind.label[:1].lower() + kind.label[1:],
+            'unpacketized': build_unpacketized(kind.key, kind.base, _question_preview)})
 
     return render(request, 'packet_grid.html',
                              {'qset': qset,
@@ -9843,6 +10272,11 @@ def packet_grid(request, qset_id):
                               'unassigned_bs': len(unpacketized_bs),
                               'unpacketized_tu': unpacketized_tu,
                               'unpacketized_bs': unpacketized_bs,
+                              'special_grids': special_grids,
+                              'any_unplaced': bool(unplaced_tu or unplaced_bs or any(
+                                  g['unplaced'] for g in special_grids)),
+                              'any_unpacketized': bool(unpacketized_tu or unpacketized_bs or any(
+                                  g['unpacketized'] for g in special_grids)),
                               'extra_crumb': 'Packet Grid',
                               'extra_crumb_url': '/packet_grid/{0}/'.format(qset.id),
                               # Rules on the per-packet distribution the packets
@@ -9873,8 +10307,10 @@ def move_packet_question(request):
             target_packet_id = int(request.POST['target_packet_id'])
             target_number = int(request.POST['target_number'])
 
-            model = Tossup if question_type == 'tossup' else Bonus
-            question = model.objects.get(id=question_id)
+            if not special_questions.valid_slot_type(question_type):
+                raise ValueError(question_type)
+            questions = special_questions.slot_questions(question_type)
+            question = questions.get(id=question_id)
             qset = question.question_set
             target_packet = Packet.objects.get(id=target_packet_id)
 
@@ -9885,7 +10321,7 @@ def move_packet_question(request):
             elif target_number < 1:
                 message = 'Invalid question number!'
             else:
-                occupant = model.objects.filter(
+                occupant = questions.filter(
                     packet=target_packet, question_number=target_number).exclude(id=question.id).first()
                 source_packet, source_number = question.packet, question.question_number
                 # Capture prior state for undo before mutating.
@@ -9904,7 +10340,7 @@ def move_packet_question(request):
                     occupant.save()
                 src_name = source_packet.packet_name if source_packet else 'Unassigned'
                 desc = 'Moved {0} from {1} #{2} to {3} #{4}'.format(
-                    question_type, src_name, source_number or '?',
+                    special_questions.slot_name(question_type), src_name, source_number or '?',
                     target_packet.packet_name, target_number)
                 if occupant is not None:
                     desc += ' (swapped)'
@@ -9962,8 +10398,9 @@ def unassign_packet_question(request):
         try:
             question_type = request.POST['question_type']
             question_id = int(request.POST['question_id'])
-            model = Tossup if question_type == 'tossup' else Bonus
-            question = model.objects.get(id=question_id)
+            if not special_questions.valid_slot_type(question_type):
+                raise ValueError(question_type)
+            question = special_questions.slot_questions(question_type).get(id=question_id)
             qset = question.question_set
             if not (qset.is_owner(user) or user in qset.editor.all()):
                 message = 'You are not authorized to move questions in this set!'
@@ -9988,7 +10425,7 @@ def unassign_packet_question(request):
                 question.save()
                 _log_packet_grid_change(
                     qset, user, 'Unpacketized {0} from {1} #{2}'.format(
-                        question_type, src_name, src_num or '?'), prior)
+                        special_questions.slot_name(question_type), src_name, src_num or '?'), prior)
                 cache.clear()
                 success = True
                 message = 'Question unpacketized'
@@ -10044,14 +10481,15 @@ def clear_packet(request):
 
     prior, vacancies = [], {}
     with transaction.atomic():
-        for qtype, model in (('tossup', Tossup), ('bonus', Bonus)):
-            for q in model.objects.filter(packet=packet).select_related('category'):
+        for qtype in ['tossup', 'bonus'] + [k.key for k in special_questions.KINDS]:
+            held = special_questions.slot_questions(qtype).filter(packet=packet)
+            for q in held.select_related('category'):
                 prior.append({'qtype': qtype, 'id': q.id, 'packet_id': packet.id,
                               'number': q.question_number})
                 # What each slot held, for the empty cell's "was:" hint.
                 if q.question_number:
                     vacancies[(q.question_number, qtype)] = str(q.category) if q.category_id else ''
-            model.objects.filter(packet=packet).update(packet=None, question_number=None)
+            held.update(packet=None, question_number=None)
         if prior:
             PacketSlotVacancy.objects.filter(packet=packet).delete()
             PacketSlotVacancy.objects.bulk_create([
@@ -10150,6 +10588,9 @@ def assign_unpacketized(request):
     force = request.POST.get('mode') == 'any'
     if not force and packet_template.has_template(qset):
         result = packet_template.fill(qset)
+        special = special_questions.place_loose(qset)
+        result['prior'] = result['prior'] + special
+        result['placed'] += len(special)
         if result['prior']:
             _log_packet_grid_change(
                 qset, user,
@@ -10165,6 +10606,9 @@ def assign_unpacketized(request):
     if not force:
         with transaction.atomic():
             result = place_unpacketized(qset, user)
+            special = special_questions.place_loose(qset)
+            result['prior'] = result['prior'] + special
+            result['placed'] += len(special)
             if result['created']:
                 distribution_lines.derive(qset)
         if result['prior']:
@@ -10250,13 +10694,13 @@ def assign_unpacketized(request):
     with transaction.atomic():
         existing = sorted(qset.packet_set.exclude(packet_name=EXTRAS_PACKET_NAME),
                           key=natural_key)
-        tu_per = qset.tossups_per_packet or 20
-        bs_per = qset.bonuses_per_packet or 20
+        tu_per = packet_structure.per_packet(qset, 'tossup')
+        bs_per = packet_structure.per_packet(qset, 'bonus')
         rem_tu = fill_existing(Tossup, tu_per, 'tossup', existing)
         rem_bs = fill_existing(Bonus, bs_per, 'bonus', existing)
 
-        n_new = max(math.ceil(len(rem_tu) / tu_per) if rem_tu else 0,
-                    math.ceil(len(rem_bs) / bs_per) if rem_bs else 0)
+        n_new = max(math.ceil(len(rem_tu) / tu_per) if rem_tu and tu_per else 0,
+                    math.ceil(len(rem_bs) / bs_per) if rem_bs and bs_per else 0)
         if n_new:
             new_packets = _create_packets_continuing(qset, n_new, existing, user)
             fill_new(Tossup, tu_per, 'tossup', rem_tu, new_packets)
@@ -10264,6 +10708,9 @@ def assign_unpacketized(request):
             qset.num_packets = max(qset.num_packets or 0, len(existing) + n_new)
             qset.save(update_fields=['num_packets'])
             distribution_lines.derive(qset)
+        special = special_questions.place_loose(qset)
+        prior += special
+        placed += len(special)
 
         if prior:
             _log_packet_grid_change(
@@ -10290,9 +10737,9 @@ def _packet_revision(packet):
     import hashlib
     parts = []
     for qtype, qs in (
-        ('t', packet.tossup_set.order_by('question_number')
+        ('t', Tossup.every.filter(packet=packet).order_by('question_number')
               .values_list('id', 'question_number', 'last_changed_date')),
-        ('b', packet.bonus_set.order_by('question_number')
+        ('b', Bonus.every.filter(packet=packet).order_by('question_number')
               .values_list('id', 'question_number', 'last_changed_date'))):
         for qid, num, changed in qs:
             parts.append('{0}{1}:{2}:{3}'.format(qtype, qid, num, changed.isoformat() if changed else ''))
@@ -10319,8 +10766,8 @@ def _packet_question_revisions(packet):
     can be told apart from somebody else's.
     """
     out = {}
-    for qtype, qs in (('tossup', packet.tossup_set.values_list('id', 'question_number', 'last_changed_date')),
-                      ('bonus', packet.bonus_set.values_list('id', 'question_number', 'last_changed_date'))):
+    for qtype, qs in (('tossup', Tossup.every.filter(packet=packet).values_list('id', 'question_number', 'last_changed_date')),
+                      ('bonus', Bonus.every.filter(packet=packet).values_list('id', 'question_number', 'last_changed_date'))):
         for qid, num, changed in qs:
             out['{0}-{1}'.format(qtype, qid)] = {
                 'rev': changed.isoformat() if changed else '', 'num': num}
@@ -10350,10 +10797,10 @@ BONUS_DIFFICULTY_FIELDS = ['part1_difficulty', 'part2_difficulty', 'part3_diffic
 def _inline_edit_fields(question, qtype):
     """The question's editable text, as the inline editor shows it. A bonus
     carries its part difficulties too: they are the letter in [10e]."""
-    names = [f for f, _label in SUGGESTABLE_FIELDS[qtype]]
-    if qtype == 'bonus':
+    names = [f for f, _label in _suggestable_fields(question, qtype)]
+    if qtype == 'bonus' and not question.kind:
         names += BONUS_DIFFICULTY_FIELDS
-    return {f: (getattr(question, f, '') or '') for f in names}
+    return {f: _field_value(question, f) for f in names}
 
 
 def _question_changer_label(question, qtype):
@@ -10415,14 +10862,17 @@ def inline_save_question(request):
 
     # Only the prose fields, and only the ones actually sent.
     changed_any = False
-    for field, _label in SUGGESTABLE_FIELDS[qtype]:
+    for field, _label in _suggestable_fields(question, qtype):
         if field not in request.POST:
+            continue
+        if field == 'special_text':
+            changed_any = special_questions.apply_text(question, request.POST[field])
             continue
         value = strip_markup(request.POST.get(field, ''))
         if (getattr(question, field, '') or '') != value:
             setattr(question, field, value)
             changed_any = True
-    if qtype == 'bonus':
+    if qtype == 'bonus' and not question.kind:
         for field in BONUS_DIFFICULTY_FIELDS:
             value = request.POST.get(field)
             if value in ('', 'e', 'm', 'h') and (getattr(question, field) or '') != value:
@@ -10445,7 +10895,7 @@ def inline_save_question(request):
     if qtype == 'tossup':
         max_length = qset.max_acf_tossup_length
     else:
-        max_length = qset.max_acf_bonus_length
+        max_length = 0 if question.kind else qset.max_acf_bonus_length
     changed_label = timezone.localtime(question.last_changed_date).strftime('%m/%d/%y %H:%M')
     name = '{0} {1}'.format(user.user.first_name, user.user.last_name).strip() or user.user.username
     return HttpResponse(json.dumps({
@@ -10496,6 +10946,10 @@ def view_packet(request, packet_id):
         return {
             'id': question.id,
             'qtype': qtype,
+            # What it is numbered and swapped among; the same as qtype for an
+            # ordinary question
+            'slot': question.kind or qtype,
+            'label': special_questions.kind_label(question),
             'number': number,
             'html': question.to_html(fancy_answers=True),
             'category': str(question.category) if question.category else '',
@@ -10512,7 +10966,7 @@ def view_packet(request, packet_id):
             # Short answer line for the swap panel's compact list.
             'answer_preview': (_grid_answer_preview(question.tossup_answer, 44)
                                if qtype == 'tossup'
-                               else _grid_answer_preview(question.part1_answer, 44)),
+                               else _grid_answer_preview(special_questions.headline(question), 44)),
         }
 
     tag_names = _tag_names_by_question(qset)
@@ -10525,6 +10979,11 @@ def view_packet(request, packet_id):
     packet_bonuses = list(packet.bonus_set.order_by('question_number')
                           .select_related('category', 'author__user', 'editor__user',
                                           'question_set', 'question_type'))
+    packet_special = [(kind, list(kind.questions(packet=packet).order_by('question_number')
+                                  .select_related('category', 'author__user', 'editor__user',
+                                                  'question_set', 'question_type')))
+                      for kind in qset.special_kinds]
+    packet_special = [(kind, qs) for kind, qs in packet_special if qs]
     tossup_changers = latest_changers(TossupHistory, packet_tossups)
     bonus_changers = latest_changers(BonusHistory, packet_bonuses)
 
@@ -10533,6 +10992,16 @@ def view_packet(request, packet_id):
     bonuses = [item(b, 'bonus', '/edit_bonus/', qset.bonuses_per_packet,
                     qset.max_acf_bonus_length, bonus_changers)
                for b in packet_bonuses]
+    special_sections = []
+    for kind, qs in packet_special:
+        changers = latest_changers(TossupHistory if kind.base == 'tossup' else BonusHistory, qs)
+        rows = [item(q, kind.base, '/edit_{0}/'.format(kind.base), float('inf'),
+                     qset.max_acf_tossup_length if kind.base == 'tossup' else 0, changers) for q in qs]
+        for q, row in zip(qs, rows):
+            row['prefix'] = special_questions.number_prefix(q, row['number'], len(qs) == 1)
+        special_sections.append({'kind': kind, 'heading': special_questions.heading(kind, qs),
+                                 'items': rows})
+    special_items = [row for section in special_sections for row in section['items']]
 
     # Extras beyond the per-packet quota (tiebreakers). Summarized up top so the
     # moderator can see at a glance that the packet runs long and what the spare
@@ -10548,7 +11017,7 @@ def view_packet(request, packet_id):
             if qtype == 'tossup':
                 ans = _grid_answer_preview(q.tossup_answer)
             else:
-                ans = _grid_answer_preview(q.part1_answer, 30)
+                ans = _grid_answer_preview(special_questions.headline(q), 30)
             out.append({'label': '{0} {1}'.format(
                 'Tossup' if qtype == 'tossup' else 'Bonus', view['number']),
                 'answer': ans, 'edit_url': view['edit_url']})
@@ -10573,6 +11042,13 @@ def view_packet(request, packet_id):
         if b.read_carefully:
             careful_notes.append({'label': 'Bonus', 'number': b.question_number,
                                   'answer': _careful_answer(b, 'bonus')})
+    for kind, qs in packet_special:
+        for q in qs:
+            if q.read_carefully:
+                careful_notes.append({
+                    'label': kind.label, 'number': q.question_number if len(qs) > 1 else '',
+                    'answer': ' / '.join(get_formatted_question_html(a, True, True, False, False)
+                                         for a in special_questions.answers(q))})
 
     # Raw question data for the client-side Discord copy formatters
     discord_payload = {}
@@ -10587,6 +11063,11 @@ def view_packet(request, packet_id):
                       {'text': b.part2_text or '', 'answer': b.part2_answer or '', 'diff': b.part2_difficulty or ''},
                       {'text': b.part3_text or '', 'answer': b.part3_answer or '', 'diff': b.part3_difficulty or ''}],
             'author': row['author'], 'category': row['category']}
+    for (kind, qs), section in zip(packet_special, special_sections):
+        for q, row in zip(qs, section['items']):
+            discord_payload['{0}-{1}'.format(kind.base, q.id)] = {
+                'qtype': 'special', 'kind': kind.key, 'text': special_questions.format_text(q),
+                'author': row['author'], 'category': row['category']}
 
     # Raw fields for inline editing, alongside the revision each editor is
     # opened against (see inline_save_question).
@@ -10600,6 +11081,11 @@ def view_packet(request, packet_id):
             edit_payload['bonus-{0}'.format(b.id)] = {
                 'qtype': 'bonus', 'fields': _inline_edit_fields(b, 'bonus'),
                 'revision': _question_revision(b)}
+        for kind, qs in packet_special:
+            for q in qs:
+                edit_payload['{0}-{1}'.format(kind.base, q.id)] = {
+                    'qtype': kind.base, 'kind': kind.key, 'fields': _inline_edit_fields(q, kind.base),
+                    'revision': _question_revision(q)}
 
     interleaved = []
     if order == 'interleaved':
@@ -10661,7 +11147,9 @@ def view_packet(request, packet_id):
 
     attach_comments(tossups, Tossup)
     attach_comments(bonuses, Bonus)
-    comment_count = sum(len(q['comments']) for q in tossups + bonuses)
+    for section in special_sections:
+        attach_comments(section['items'], section['kind'].model)
+    comment_count = sum(len(q['comments']) for q in tossups + bonuses + special_items)
 
     siblings = sorted_packets(qset)
     index = next((i for i, p in enumerate(siblings) if p.id == packet.id), 0)
@@ -10673,7 +11161,7 @@ def view_packet(request, packet_id):
     # numbered, with the writer and category under each question as in the
     # Word export. Plain markup; the page's script inlines the styles so Word
     # and Google Docs keep them.
-    def _copy_html(question, number):
+    def _copy_html(question, number, prefix=None):
         body = question.to_html()
         if body.startswith('<p>'):
             body = body[3:]
@@ -10681,7 +11169,37 @@ def view_packet(request, packet_id):
                                     str(question.category or '').strip()) if x)
         if meta and body.endswith('</p>'):
             body = body[:-4] + '<br />' + html.escape('<{0}>'.format(meta)) + '</p>'
+        if prefix is not None:
+            return '<p>{0}{1}'.format('<strong>{0}</strong>'.format(prefix) if prefix else '', body)
         return '<p><strong>{0}.</strong> {1}'.format(number or '', body)
+
+    # A custom set's packet, section by section.
+    doc_sections = []
+    blocks = (packet_structure.arrange(qset, packet_tossups, packet_bonuses, packet_special)
+              if packet.packet_name != EXTRAS_PACKET_NAME else None)
+    if blocks:
+        shown = {('tossup', r['id']): r for r in tossups}
+        shown.update({('bonus', r['id']): r for r in bonuses})
+        shown.update({(section['kind'].base, r['id']): r for section in special_sections for r in section['items']})
+        for r in tossups + bonuses:
+            r['prefix'] = '{0}.'.format(r['number'] or '')
+        for block in blocks:
+            tus, bos = block['tossups'], block['bonuses']
+            if order == 'interleaved':
+                from itertools import zip_longest
+                ordinary = [q for pair in zip_longest(tus, bos) for q in pair if q]
+            else:
+                ordinary = tus + bos
+            questions = ordinary + [q for _kind, qs in block['special'] for q in qs]
+            rows = []
+            for q in questions:
+                base = 'tossup' if isinstance(q, Tossup) else 'bonus'
+                row = shown[(base, q.id)]
+                # Two types in a section share its numbers, so each says which it is.
+                if block['mixed'] and not q.kind:
+                    row['prefix'] = '{0} {1}.'.format(base.capitalize(), row['number'] or '')
+                rows.append(row)
+            doc_sections.append({'heading': block['heading'], 'items': rows, 'questions': questions})
 
     copy_tossups = [_copy_html(t, t.question_number) for t in packet_tossups]
     copy_bonuses = [_copy_html(b, b.question_number) for b in packet_bonuses]
@@ -10690,15 +11208,25 @@ def view_packet(request, packet_id):
         copy_sections = [('', [q for pair in zip_longest(copy_tossups, copy_bonuses) for q in pair if q])]
     else:
         copy_sections = [(label, qs) for label, qs in (('Tossups', copy_tossups), ('Bonuses', copy_bonuses)) if qs]
+    for (kind, qs), section in zip(packet_special, special_sections):
+        copy_sections.append((section['heading'], [_copy_html(q, None, row['prefix'])
+                                                   for q, row in zip(qs, section['items'])]))
+
+    if doc_sections:
+        copy_sections = [(s['heading'], [_copy_html(q, None, row['prefix'] and row['prefix'].strip() + ' ')
+                                         for q, row in zip(s['questions'], s['items'])]) for s in doc_sections]
 
     return render(request, 'view_packet.html',
                              {'qset': qset,
                               'packet': packet,
+                              'doc_sections': doc_sections,
                               'order': order,
                               'copy_sections': copy_sections,
                               'tossups': tossups,
                               'bonuses': bonuses,
                               'interleaved': interleaved,
+                              'special_sections': special_sections,
+                              'special_items': special_items,
                               'prev_packet': prev_packet,
                               'next_packet': next_packet,
                               'packet_index': index + 1,
@@ -10804,12 +11332,12 @@ def reorder_packet_questions(request):
                 message = 'You are not authorized to reorder questions in this set!'
             else:
                 prior = []
-                for key, model in (('tossup_ids[]', Tossup), ('bonus_ids[]', Bonus)):
-                    qtype = 'tossup' if model is Tossup else 'bonus'
-                    ids = [int(x) for x in request.POST.getlist(key)]
+                for qtype in ['tossup', 'bonus'] + [k.key for k in special_questions.KINDS]:
+                    slot = special_questions.slot_questions(qtype)
+                    ids = [int(x) for x in request.POST.getlist(qtype + '_ids[]')]
                     if not ids:
                         continue
-                    questions = {q.id: q for q in model.objects.filter(packet=packet, id__in=ids)}
+                    questions = {q.id: q for q in slot.filter(packet=packet, id__in=ids)}
                     if len(questions) != len(ids):
                         raise ValueError('Question list does not match the packet')
                     changed = []
@@ -10820,7 +11348,7 @@ def reorder_packet_questions(request):
                                           'packet_id': packet.id, 'number': question.question_number})
                             question.question_number = number
                             changed.append(question)
-                    model.objects.bulk_update(changed, ['question_number'])
+                    slot.bulk_update(changed, ['question_number'])
                 if prior:
                     _log_packet_grid_change(
                         qset, user, 'Reordered questions in {0}'.format(packet.packet_name), prior)
@@ -10843,25 +11371,21 @@ def _swap_search_norm(text):
     return search_text(text).casefold()
 
 
-def _swap_search_candidates(model, qset, question_type, search, exclude_id=None):
+def _swap_search_candidates(qset, question_type, search, exclude_id=None):
     """The set's questions matching a swap-dialog search. Matching happens in
     Python on normalized text (see _swap_search_norm) rather than SQL icontains,
     which fails whenever a query spans stored markup, an HTML entity, or a
     pronunciation guide. Every search word must appear somewhere in the
     question's combined answer/text; capped at 200 results."""
     terms = _swap_search_norm(search).split()
-    qs = (model.objects.filter(question_set=qset)
+    qs = (special_questions.slot_questions(question_type).filter(question_set=qset)
           .select_related('category', 'packet')
           .order_by('packet__packet_name', 'question_number'))
     out = []
     for q in qs:
         if q.id == exclude_id:
             continue
-        if question_type == 'tossup':
-            fields = (q.tossup_answer, q.tossup_text)
-        else:
-            fields = (q.leadin, q.part1_text, q.part1_answer,
-                      q.part2_text, q.part2_answer, q.part3_text, q.part3_answer)
+        fields = [getattr(q, name) for name, _label in special_questions.text_fields(q)]
         hay = _swap_search_norm(' '.join(f for f in fields if f))
         if all(t in hay for t in terms):
             out.append(q)
@@ -10886,7 +11410,7 @@ def _constraint_question(qtype, qid, seen=None):
     model = Tossup if qtype == 'tossup' else Bonus if qtype == 'bonus' else None
     q = None
     if model is not None:
-        q = model.objects.filter(id=qid).select_related('packet', 'category').first()
+        q = model.every.filter(id=qid).select_related('packet', 'category').first()
     if seen is not None:
         seen[(qtype, qid)] = q
     return q
@@ -10968,8 +11492,7 @@ def _constraint_inverse_phrase(c):
 
 def _constraint_answer(question):
     """The answer line to show for either kind of question."""
-    return (question.tossup_answer if isinstance(question, Tossup)
-            else question.part1_answer)
+    return special_questions.headline(question)
 
 
 def constraint_violation_map(qset):
@@ -11073,7 +11596,7 @@ def _constraint_rows(qset, qtype, qid):
 
 def _question_packet_id(qset, qtype, qid):
     model = Tossup if qtype == 'tossup' else Bonus
-    return model.objects.filter(id=qid).values_list('packet_id', flat=True).first()
+    return model.every.filter(id=qid).values_list('packet_id', flat=True).first()
 
 
 @login_required
@@ -11142,9 +11665,9 @@ def swap_candidates(request):
     unpacketized questions, or — with a search — any matching question."""
     user = request.user.writer
     question_type = request.GET.get('question_type')
-    if question_type not in ('tossup', 'bonus'):
+    if not special_questions.valid_slot_type(question_type):
         return HttpResponse(json.dumps({'error': 'Invalid question type.'}))
-    model = Tossup if question_type == 'tossup' else Bonus
+    questions = special_questions.slot_questions(question_type)
     search = request.GET.get('q', '').strip()
     raw_qid = request.GET.get('question_id')
     fill_mode = not raw_qid  # empty-slot mode: find any question to place
@@ -11157,7 +11680,7 @@ def swap_candidates(request):
         question = None
     else:
         try:
-            question = model.objects.get(id=int(raw_qid))
+            question = questions.get(id=int(raw_qid))
         except (ValueError, Tossup.DoesNotExist, Bonus.DoesNotExist):
             return HttpResponse(json.dumps({'error': 'Question not found!'}))
         qset = question.question_set
@@ -11171,12 +11694,12 @@ def swap_candidates(request):
 
     if fill_mode:
         if search:
-            candidates = _swap_search_candidates(model, qset, question_type, search)
+            candidates = _swap_search_candidates(qset, question_type, search)
             source_label = 'search: "{0}"'.format(search)
         else:
             # Default to the unpacketized pool — the questions you'd most want
             # to drop into an empty slot.
-            candidates = model.objects.filter(question_set=qset, packet=None)
+            candidates = questions.filter(question_set=qset, packet=None)
             # From the grid's by-category view: the slot is in one top-level
             # category's block, so offer that category's questions.
             if 'top' in request.GET:
@@ -11186,7 +11709,7 @@ def swap_candidates(request):
             candidates = candidates.select_related('category', 'packet').order_by('id')[:200]
             source_label = 'unpacketized'
     elif search:
-        candidates = _swap_search_candidates(model, qset, question_type, search,
+        candidates = _swap_search_candidates(qset, question_type, search,
                                              exclude_id=question.id)
         source_label = 'search: "{0}"'.format(search)
     else:
@@ -11206,7 +11729,7 @@ def swap_candidates(request):
             else:
                 entry_ids = [e.id for e in siblings]
 
-        candidates = model.objects.filter(question_set=qset, category_id__in=entry_ids) \
+        candidates = questions.filter(question_set=qset, category_id__in=entry_ids) \
             .exclude(packet=question.packet) \
             .select_related('category', 'packet') \
             .order_by('packet__packet_name', 'question_number')[:200]
@@ -11215,12 +11738,10 @@ def swap_candidates(request):
     def preview(q):
         if question_type == 'tossup':
             return _grid_answer_preview(q.tossup_answer)
-        return ' / '.join(filter(None, [
-            _grid_answer_preview(q.part1_answer, 20),
-            _grid_answer_preview(q.part2_answer, 20),
-            _grid_answer_preview(q.part3_answer, 20)]))
+        return _question_preview(q)
 
-    per_packet = qset.tossups_per_packet if question_type == 'tossup' else qset.bonuses_per_packet
+    per_packet = (qset.tossups_per_packet if question_type == 'tossup'
+                  else qset.bonuses_per_packet if question_type == 'bonus' else float('inf'))
     # Show unpacketized candidates first so they're easy to grab.
     candidates = sorted(candidates, key=lambda q: (q.packet_id is not None,))
     data = [{
@@ -11262,8 +11783,10 @@ def undo_packet_grid_change(request):
         except ValueError:
             prior = []
         for state in prior:
-            model = Tossup if state.get('qtype') == 'tossup' else Bonus
-            q = model.objects.filter(id=state.get('id'), question_set=qset).first()
+            if not special_questions.valid_slot_type(state.get('qtype')):
+                continue
+            q = special_questions.slot_questions(state['qtype']).filter(
+                id=state.get('id'), question_set=qset).first()
             if q is not None:
                 q.packet_id = state.get('packet_id')
                 q.question_number = state.get('number')
@@ -11297,15 +11820,17 @@ def packet_grid_state(request, qset_id):
 
     packets = sorted_packets(qset)
     cells = {}
-    max_num = {'tossup': 0, 'bonus': 0}
+    max_num = defaultdict(int)
+    special_keys = [k.key for k in qset.special_kinds]
     unplaced = 0
     unpacketized = {}
     tag_names = _tag_names_by_question(qset)
     warnings = constraint_violation_map(qset)
-    for model, qtype in ((Tossup, 'tossup'), (Bonus, 'bonus')):
+    for qtype in ['tossup', 'bonus'] + special_keys:
+        questions = special_questions.slot_questions(qtype).filter(question_set=qset)
         # Same ordering as the page build, so a duplicate number resolves to the
         # same winner and the two views never disagree about who holds a slot.
-        for question in (model.objects.filter(question_set=qset, packet__in=packets)
+        for question in (questions.filter(packet__in=packets)
                          .select_related('category', 'packet')
                          .order_by('question_number', 'id')):
             number = question.question_number or 0
@@ -11315,7 +11840,7 @@ def packet_grid_state(request, qset_id):
                 continue
             max_num[qtype] = max(max_num[qtype], number)
             cells[key] = _grid_cell_payload(question, qtype, tag_names, warnings)
-        unpacketized[qtype] = model.objects.filter(question_set=qset, packet=None).count()
+        unpacketized[qtype] = questions.filter(packet=None).count()
 
     # Laid out as the page lays it out, the template's rows included.
     tu_rows = max(max_num['tossup'], _per_packet_target(qset, 'tossup'),
@@ -11323,18 +11848,18 @@ def packet_grid_state(request, qset_id):
     bs_rows = 0 if qset.tossups_only else max(max_num['bonus'],
                                               _per_packet_target(qset, 'bonus'),
                                               packet_template.max_number(qset, 'bonus'))
-    return JsonResponse({
-        'ok': True,
-        'cells': cells,
-        'shape': {
-            'packets': [p.id for p in packets],
-            'tossup_rows': tu_rows,
-            'bonus_rows': bs_rows,
-            'unplaced': unplaced,
-            'unpacketized_tossup': unpacketized['tossup'],
-            'unpacketized_bonus': unpacketized['bonus'],
-        },
-    })
+    shape = {
+        'packets': [p.id for p in packets],
+        'tossup_rows': tu_rows,
+        'bonus_rows': bs_rows,
+        'unplaced': unplaced,
+        'unpacketized_tossup': unpacketized['tossup'],
+        'unpacketized_bonus': unpacketized['bonus'],
+    }
+    for key in special_keys:
+        shape[key + '_rows'] = max(max_num[key], _per_packet_target(qset, key))
+        shape['unpacketized_' + key] = unpacketized[key]
+    return JsonResponse({'ok': True, 'cells': cells, 'shape': shape})
 
 
 @login_required
@@ -11373,15 +11898,15 @@ def _record_visit_and_summarize(user, qset):
         return None  # already loaded the set today
 
     new_questions = (
-        Tossup.objects.filter(question_set=qset, created_date__gt=prev).exclude(author=user).count() +
-        Bonus.objects.filter(question_set=qset, created_date__gt=prev).exclude(author=user).count())
+        Tossup.every.filter(question_set=qset, created_date__gt=prev).exclude(author=user).count() +
+        Bonus.every.filter(question_set=qset, created_date__gt=prev).exclude(author=user).count())
 
     # Only questions that already existed at the last visit can have been
     # "edited" since — a question created after it is counted as new, and its
     # creation history row must not also read as an edit.
     edited_questions = 0
     for model, hist_model in ((Tossup, TossupHistory), (Bonus, BonusHistory)):
-        hist_ids = [h for h in model.objects
+        hist_ids = [h for h in model.every
                     .filter(question_set=qset, created_date__lte=prev)
                     .values_list('question_history_id', flat=True) if h]
         if not hist_ids:
@@ -11393,8 +11918,8 @@ def _record_visit_and_summarize(user, qset):
 
     tu_ct = ContentType.objects.get_for_model(Tossup)
     bs_ct = ContentType.objects.get_for_model(Bonus)
-    tu_ids = [str(i) for i in qset.tossup_set.values_list('id', flat=True)]
-    bs_ids = [str(i) for i in qset.bonus_set.values_list('id', flat=True)]
+    tu_ids = [str(i) for i in Tossup.every.filter(question_set=qset).values_list('id', flat=True)]
+    bs_ids = [str(i) for i in Bonus.every.filter(question_set=qset).values_list('id', flat=True)]
     comments = (Comment.objects.filter(is_removed=False, submit_date__gt=prev)
                 .filter(Q(content_type=tu_ct, object_pk__in=tu_ids) |
                         Q(content_type=bs_ct, object_pk__in=bs_ids))
@@ -11440,7 +11965,7 @@ def _activity_changes(user, qset, since=None, limit=100):
     items = []
     for model, hist_model, edit_url in ((Tossup, TossupHistory, '/edit_tossup/'),
                                         (Bonus, BonusHistory, '/edit_bonus/')):
-        mine = (model.objects.filter(question_set=qset)
+        mine = (model.every.filter(question_set=qset)
                 .filter(Q(author=user) | Q(editor=user)))
         # The history is read first and the questions only for the rows it
         # turns up. This runs behind the sidebar's badge on every page, and
@@ -11570,6 +12095,12 @@ def _describe_change(model, before, rows):
     """
     after = rows[-1]
     text_fields, answer_fields = _history_text_fields(model)
+    if after.kind:
+        # A round that lost a part is compared over the longer of the two
+        names = {f: None for row in (before, after) if row is not None
+                 for f, _label in special_questions.text_fields(row)}
+        answer_fields = [f for f in names if special_questions.is_answer_field(f)]
+        text_fields = [f for f in names if f not in answer_fields]
     if before is None:
         parts = ['created']
     else:
@@ -11630,7 +12161,7 @@ def _watched_category_activity(user, qset, since=None, limit=100, exclude=None):
     items = []
     for model, hist_model, edit_url in ((Tossup, TossupHistory, '/edit_tossup/'),
                                         (Bonus, BonusHistory, '/edit_bonus/')):
-        followed = model.objects.filter(question_set=qset, category_id__in=watched)
+        followed = model.every.filter(question_set=qset, category_id__in=watched)
         # History first, questions only for what it finds: see _activity_changes.
         changes = _history_of(hist_model, followed).exclude(changer=user)
         if since is not None:
@@ -11677,7 +12208,7 @@ def _change_item(model, hist_model, edit_url, rows, q, user, with_role=True):
         'qtype': 'tossup' if model is Tossup else 'bonus',
         'edit_url': '{0}{1}/'.format(edit_url, q.id),
         'preview': (_grid_answer_preview(q.tossup_answer) if model is Tossup
-                    else _grid_answer_preview(q.part1_answer, 30)),
+                    else _grid_answer_preview(special_questions.headline(q), 30)),
         'summary': _describe_change(model, before, rows),
         'saves': len(rows),
         'category': str(q.category) if q.category else '',
@@ -11716,9 +12247,9 @@ def _mentions_of_user_in_set(user, qset, since=None):
         except (TypeError, ValueError):
             continue
     in_set = {
-        tu_ct.id: set(Tossup.objects.filter(question_set=qset, id__in=wanted[tu_ct.id])
+        tu_ct.id: set(Tossup.every.filter(question_set=qset, id__in=wanted[tu_ct.id])
                       .values_list('id', flat=True)),
-        bs_ct.id: set(Bonus.objects.filter(question_set=qset, id__in=wanted[bs_ct.id])
+        bs_ct.id: set(Bonus.every.filter(question_set=qset, id__in=wanted[bs_ct.id])
                       .values_list('id', flat=True)),
     }
     keep = []
@@ -11774,8 +12305,8 @@ def activity(request, qset_id):
 
     tu_ct = ContentType.objects.get_for_model(Tossup)
     bs_ct = ContentType.objects.get_for_model(Bonus)
-    tu_ids = set(str(i) for i in qset.tossup_set.values_list('id', flat=True))
-    bs_ids = set(str(i) for i in qset.bonus_set.values_list('id', flat=True))
+    tu_ids = set(str(i) for i in Tossup.every.filter(question_set=qset).values_list('id', flat=True))
+    bs_ids = set(str(i) for i in Bonus.every.filter(question_set=qset).values_list('id', flat=True))
 
     # --- @mentions of you on this set's questions ---
     mentions = (CommentMention.objects.filter(mentioned=user)
@@ -12043,7 +12574,7 @@ def _bonus_difficulty_orders(qset):
             orders[key]['ids'].append(b.id)
         else:
             untagged.append({'id': b.id, 'where': where,
-                             'answer': _grid_answer_preview(b.part1_answer, 30),
+                             'answer': _grid_answer_preview(special_questions.headline(b), 30),
                              'tags': ''.join(d if d in letters else '-' for d in diffs)})
     rows = sorted(orders.values(), key=lambda r: (-r['count'], r['key']))
     tagged = sum(r['count'] for r in rows)
@@ -12128,16 +12659,16 @@ def style_check(request, qset_id):
             results.append({'type': qtype, 'id': q.id, 'edit_url': edit_url, 'label': label,
                             'packet': packet, 'number': number, 'issues': display})
 
-    for tu in qset.tossup_set.select_related('packet').order_by('packet__packet_name', 'question_number'):
+    for tu in Tossup.every.filter(question_set=qset).select_related('packet').order_by('packet__packet_name', 'question_number'):
         checked += 1
         collect('tossup', tu, style_checker.check_tossup(tu, guide, disabled),
                 _grid_answer_preview(tu.tossup_answer),
                 tu.packet.packet_name if tu.packet else '', tu.question_number,
                 '/edit_tossup/{0}/'.format(tu.id))
-    for b in qset.bonus_set.select_related('packet').order_by('packet__packet_name', 'question_number'):
+    for b in Bonus.every.filter(question_set=qset).select_related('packet').order_by('packet__packet_name', 'question_number'):
         checked += 1
         collect('bonus', b, style_checker.check_bonus(b, guide, disabled),
-                _grid_answer_preview(b.part1_answer, 30),
+                _grid_answer_preview(special_questions.headline(b), 30),
                 b.packet.packet_name if b.packet else '', b.question_number,
                 '/edit_bonus/{0}/'.format(b.id))
 
@@ -12172,9 +12703,9 @@ def packet_issues(request, packet_id):
         return HttpResponse(json.dumps({'issues': {}}))
     full = _question_issue_map(qset)
     keys = set()
-    for t in packet.tossup_set.values_list('id', flat=True):
+    for t in Tossup.every.filter(packet=packet).values_list('id', flat=True):
         keys.add('tossup-{0}'.format(t))
-    for b in packet.bonus_set.values_list('id', flat=True):
+    for b in Bonus.every.filter(packet=packet).values_list('id', flat=True):
         keys.add('bonus-{0}'.format(b))
     issues = {k: v for k, v in full.items() if k in keys}
     return HttpResponse(json.dumps({'issues': issues}))
@@ -12195,11 +12726,11 @@ def packet_style_issues(request, packet_id):
         guide = style_checker.DEFAULT_GUIDE
     disabled = qset.disabled_style_rule_set()
     issues = {}
-    for tu in packet.tossup_set.all():
+    for tu in Tossup.every.filter(packet=packet):
         found = style_checker.check_tossup(tu, guide, disabled)
         if found:
             issues['tossup-{0}'.format(tu.id)] = found
-    for b in packet.bonus_set.all():
+    for b in Bonus.every.filter(packet=packet):
         found = style_checker.check_bonus(b, guide, disabled)
         if found:
             issues['bonus-{0}'.format(b.id)] = found
@@ -12234,7 +12765,7 @@ def _ai_grammar_ref_meta(qset):
     for b in qset.bonus_set.all():
         refs['bonus-{0}'.format(b.id)] = {
             'edit_url': '/edit_bonus/{0}/'.format(b.id),
-            'label': _grid_answer_preview(b.part1_answer, 30)}
+            'label': _grid_answer_preview(special_questions.headline(b), 30)}
     return refs
 
 
@@ -12508,9 +13039,9 @@ def ai_review_question(request):
 
 def _style_question(qtype, qid):
     if qtype == 'tossup':
-        return Tossup.objects.filter(id=qid).first()
+        return Tossup.every.filter(id=qid).first()
     if qtype == 'bonus':
-        return Bonus.objects.filter(id=qid).first()
+        return Bonus.every.filter(id=qid).first()
     return None
 
 
@@ -12585,7 +13116,9 @@ def apply_style_fix(request):
     fix = style_checker.find_fix(question, qtype, code, token, guide)
     if not fix:
         return HttpResponse(json.dumps({'ok': False, 'error': 'Nothing to apply'}), status=400)
-    old_text = getattr(question, fix.get('field', ''), '') or ''
+    # The edit page puts the fixed text back in the box it shows.
+    shown = 'special_text' if question.kind else fix.get('field', '')
+    old_text = _field_value(question, shown)
     if not style_checker.apply_fix(question, fix):
         return HttpResponse(json.dumps({'ok': False, 'error': 'Could not apply automatically'}), status=400)
     question.save_question(edit_type=QUESTION_EDIT, changer=user)
@@ -12593,9 +13126,8 @@ def apply_style_fix(request):
     # The edit page uses these to update the field in place instead of
     # reloading (a reload on a page rendered from a POST resubmits the stale
     # form and overwrites the fix).
-    return HttpResponse(json.dumps({'ok': True, 'field': fix.get('field', ''),
-                                    'old_text': old_text,
-                                    'text': getattr(question, fix['field'], '') or ''}))
+    return HttpResponse(json.dumps({'ok': True, 'field': shown, 'old_text': old_text,
+                                    'text': _field_value(question, shown)}))
 
 
 @login_required
@@ -12732,8 +13264,8 @@ def style_ignored(request, qset_id):
                       .select_related('dismissed_by__user').order_by('-dismissed_date'))
     tu_ids = [d.question_id for d in dismissals if d.question_type == 'tossup']
     bs_ids = [d.question_id for d in dismissals if d.question_type == 'bonus']
-    tossups = {t.id: t for t in Tossup.objects.filter(id__in=tu_ids)}
-    bonuses = {b.id: b for b in Bonus.objects.filter(id__in=bs_ids)}
+    tossups = {t.id: t for t in Tossup.every.filter(id__in=tu_ids)}
+    bonuses = {b.id: b for b in Bonus.every.filter(id__in=bs_ids)}
     by_question = {}
     for d in dismissals:
         question = (tossups if d.question_type == 'tossup' else bonuses).get(d.question_id)
@@ -12741,8 +13273,7 @@ def style_ignored(request, qset_id):
             continue        # the question was deleted; its dismissals are moot
         key = (d.question_type, d.question_id)
         if key not in by_question:
-            answer = (question.tossup_answer if d.question_type == 'tossup'
-                      else question.part1_answer)
+            answer = special_questions.headline(question)
             by_question[key] = {
                 'qtype': d.question_type, 'qid': d.question_id,
                 'label': _grid_answer_preview(answer, 60),
@@ -12918,8 +13449,14 @@ def draft_style_issues(request):
     if not (qset.is_owner(user) or user in qset.editor.all() or user in qset.writer.all()):
         return HttpResponse(json.dumps({'ok': False, 'error': 'Not authorized'}), status=403)
 
-    draft = SimpleNamespace(**{f: request.POST.get(f, '') for f in _DRAFT_FIELDS[qtype]})
-    draft.guides_require_quotes = lambda: bool(qset.guides_require_quotes)
+    kind = special_questions.BY_KEY.get(request.POST.get('kind', ''))
+    if kind is not None:
+        draft = kind.model(kind=kind.key, question_set=qset)
+        special_questions.apply_text(draft, request.POST.get('special_text', ''))
+        qtype = kind.base
+    else:
+        draft = SimpleNamespace(**{f: request.POST.get(f, '') for f in _DRAFT_FIELDS[qtype]})
+        draft.guides_require_quotes = lambda: bool(qset.guides_require_quotes)
 
     guide = request.POST.get('guide', style_checker.DEFAULT_GUIDE)
     if guide not in style_checker.guide_keys():
@@ -12958,18 +13495,18 @@ def grammar_texts(request, qset_id):
         return HttpResponse(json.dumps({'ok': False, 'error': 'Not authorized'}), status=403)
 
     questions = []
-    for tu in qset.tossup_set.select_related('packet').order_by('packet__packet_name', 'question_number'):
+    for tu in Tossup.every.filter(question_set=qset).select_related('packet').order_by('packet__packet_name', 'question_number'):
         questions.append({'qtype': 'tossup', 'id': tu.id,
                           'label': _grid_answer_preview(tu.tossup_answer),
                           'edit_url': '/edit_tossup/{0}/'.format(tu.id),
                           'fields': [{'name': 'Text', 'text': tu.tossup_text or ''}]})
-    for b in qset.bonus_set.select_related('packet').order_by('packet__packet_name', 'question_number'):
+    for b in Bonus.every.filter(question_set=qset).select_related('packet').order_by('packet__packet_name', 'question_number'):
         fields = [{'name': 'Leadin', 'text': b.leadin or ''}]
         for n in (1, 2, 3):
             fields.append({'name': 'Part {0}'.format(n),
                            'text': getattr(b, 'part{0}_text'.format(n)) or ''})
         questions.append({'qtype': 'bonus', 'id': b.id,
-                          'label': _grid_answer_preview(b.part1_answer, 30),
+                          'label': _grid_answer_preview(special_questions.headline(b), 30),
                           'edit_url': '/edit_bonus/{0}/'.format(b.id),
                           'fields': fields})
     return HttpResponse(json.dumps({'ok': True, 'questions': questions}))
@@ -12995,10 +13532,12 @@ def live_question_counts(request):
 
     ignore_guides, quoted = True, False
     tossup_max = bonus_max = 0
+    qset = None
     try:
-        qset = QuestionSet.objects.get(id=int(request.POST.get('qset_id', '')))
-        if not _is_set_member(request.user.writer, qset):
+        mine = QuestionSet.objects.get(id=int(request.POST.get('qset_id', '')))
+        if not _is_set_member(request.user.writer, mine):
             raise QuestionSet.DoesNotExist
+        qset = mine
         ignore_guides = qset.char_count_ignores_pronunciation_guides
         quoted = qset.guides_require_quotes
         tossup_max = qset.max_acf_tossup_length
@@ -13009,7 +13548,9 @@ def live_question_counts(request):
     text = request.POST.get('text', '') or ''
     questions = []
     tossups = bonuses = over = 0
-    for index, q in enumerate(outline(text.split('\n')), start=1):
+    lines, found = (special_questions.extract(text.split('\n'), qset) if qset is not None
+                    else (text.split('\n'), []))
+    for index, q in enumerate(outline(lines), start=1):
         is_tossup = q['kind'] == 'tossup'
         limit = tossup_max if is_tossup else bonus_max
         count = sum(get_character_count(t, ignore_guides, quoted) for t in q['text'])
@@ -13033,12 +13574,28 @@ def live_question_counts(request):
             'complete': q['complete'],
         })
 
-    return HttpResponse(json.dumps({
-        'questions': questions,
-        'tossups': tossups,
-        'bonuses': bonuses,
-        'over': over,
-    }), content_type='application/json')
+    specials = defaultdict(int)
+    for item in found:
+        question = _special_from_text(qset, item.kind, item.text, None)
+        kind = special_questions.BY_KEY[item.kind]
+        specials[kind.key] += 1
+        count = question.character_count()
+        limit = tossup_max if kind.base == 'tossup' else 0
+        too_long = bool(limit and count > limit)
+        over += too_long
+        questions.append({
+            'number': len(questions) + 1, 'kind': kind.key,
+            'label': '{0} {1}'.format(kind.label, specials[kind.key]),
+            'answer': plain(special_questions.headline(question)).strip()[:60],
+            'count': count, 'max': limit, 'over': too_long,
+            'complete': special_questions.problem(question) is None})
+
+    payload = {'questions': questions, 'tossups': tossups, 'bonuses': bonuses, 'over': over}
+    if specials:
+        payload['specials'] = [
+            '{0} {1}'.format(specials[k.key], (k.label if specials[k.key] == 1 else k.plural).lower())
+            for k in special_questions.KINDS if specials[k.key]]
+    return HttpResponse(json.dumps(payload), content_type='application/json')
 
 
 @login_required
@@ -13062,6 +13619,12 @@ def live_char_count(request):
     texts = request.POST.getlist('text[]')
     if not texts:
         texts = [request.POST.get('text', '')]
+    kind = special_questions.BY_KEY.get(request.POST.get('kind', ''))
+    if kind is not None:
+        # One text: count what the question would, not its numbers and answers
+        draft = kind.model(kind=kind.key)
+        special_questions.apply_text(draft, texts[0])
+        texts = [draft.tossup_text] if kind.base == 'tossup' else special_questions.prose(draft)
     total = sum(get_character_count(t, ignore, quoted) for t in texts)
     return HttpResponse(json.dumps({'count': total}))
 
@@ -13159,6 +13722,7 @@ def category_tag_questions(request, qset_id, tag_id):
     bonuses = _table_order(qset, tag.bonuses.filter(question_set=qset)
                            .select_related(*QUESTION_LIST_RELATED).prefetch_related(*QUESTION_LIST_PREFETCH)
                            .prefetch_related('category_tags'))
+    tossups, bonuses, special = special_questions.split(tossups, bonuses)
     attach_question_comments({t.id: t for t in tossups}, {b.id: b for b in bonuses})
     return render(request, 'category_tag.html', {
         'user': user, 'qset': qset, 'tag': tag,
@@ -13166,6 +13730,7 @@ def category_tag_questions(request, qset_id, tag_id):
         'scope_token': scope_token(tag.category_path),
         'progress': tag.progress(len(tossups), len(bonuses)),
         'table_columns': qset.question_table_headers(),
+        'special_tables': _special_tables(qset, special),
         'tossups': tossups, 'bonuses': bonuses})
 
 
@@ -13351,7 +13916,7 @@ def _category_question_rows(qset, path, tag_rows, only_tag=None):
     rows = []
     for model, qtype, edit_url in ((Tossup, 'tossup', '/edit_tossup/'),
                                    (Bonus, 'bonus', '/edit_bonus/')):
-        qs = (model.objects.filter(question_set=qset)
+        qs = (model.every.filter(question_set=qset)
               .select_related('category', 'packet', 'author__user')
               .prefetch_related('category_tags'))
         if category_ids is not None:
@@ -13368,11 +13933,8 @@ def _category_question_rows(qset, path, tag_rows, only_tag=None):
                 'edit_url': '{0}{1}/'.format(edit_url, q.id),
                 # Formatted like the tag table's previews: the required part of
                 # the answer is what the eye is looking for in a long list.
-                'answer': (_formatted_answer_preview(q.tossup_answer) if model is Tossup else
-                           mark_safe(' / '.join(filter(None, [
-                               _formatted_answer_preview(q.part1_answer, 20),
-                               _formatted_answer_preview(q.part2_answer, 20),
-                               _formatted_answer_preview(q.part3_answer, 20)])))),
+                'answer': _tag_row_answer(q),
+                'type': special_questions.kind_label(q),
                 'location': '{0} #{1}'.format(q.packet.packet_name, q.question_number) if q.packet_id else '',
                 'packet_key': (0, q.packet.packet_name, q.question_number or 0) if q.packet_id else (1, '', q.id),
                 'author': str(q.author) if q.author_id else '',
@@ -13547,10 +14109,10 @@ def build_tag_checkboxes(qset, question, dist_entry, checked_ids=None):
     # across the network.
     tag_ids = [t.id for t in tags]
     tu_counts = dict(CategoryTag.objects.filter(id__in=tag_ids).annotate(
-        n=Count('tossups', filter=Q(tossups__question_set=qset), distinct=True)
+        n=Count('tossups', filter=Q(tossups__question_set=qset, tossups__kind=''), distinct=True)
     ).values_list('id', 'n'))
     bs_counts = dict(CategoryTag.objects.filter(id__in=tag_ids).annotate(
-        n=Count('bonuses', filter=Q(bonuses__question_set=qset), distinct=True)
+        n=Count('bonuses', filter=Q(bonuses__question_set=qset, bonuses__kind=''), distinct=True)
     ).values_list('id', 'n'))
 
     sections, by_path = [], {}
@@ -13743,20 +14305,20 @@ def tidy_categories(request, qset_id):
                 if target is not None:
                     # Refiled questions lose the tags the new category doesn't
                     # have, as they would moving one at a time.
-                    for q in list(qset.tossup_set.filter(category=entry)) + \
-                            list(qset.bonus_set.filter(category=entry)):
+                    for q in list(Tossup.every.filter(question_set=qset).filter(category=entry)) + \
+                            list(Bonus.every.filter(question_set=qset).filter(category=entry)):
                         drop_inapplicable_tags(q, target)
-                    moved += qset.tossup_set.filter(category=entry).update(category=target)
-                    moved += qset.bonus_set.filter(category=entry).update(category=target)
+                    moved += Tossup.every.filter(question_set=qset).filter(category=entry).update(category=target)
+                    moved += Bonus.every.filter(question_set=qset).filter(category=entry).update(category=target)
                 elif raw == 'none':
                     # Deliberately unfiled: the question shows up on Category
                     # Issues for a person to place.
-                    stranded += qset.tossup_set.filter(category=entry).update(category=None)
-                    stranded += qset.bonus_set.filter(category=entry).update(category=None)
+                    stranded += Tossup.every.filter(question_set=qset).filter(category=entry).update(category=None)
+                    stranded += Bonus.every.filter(question_set=qset).filter(category=entry).update(category=None)
                 else:
                     continue
-                still_used = (Tossup.objects.filter(category=entry).exists() or
-                              Bonus.objects.filter(category=entry).exists())
+                still_used = (Tossup.every.filter(category=entry).exists() or
+                              Bonus.every.filter(category=entry).exists())
                 if not still_used and not shared:
                     SetWideDistributionEntry.objects.filter(dist_entry=entry).delete()
                     TieBreakDistributionEntry.objects.filter(dist_entry=entry).delete()
@@ -13781,14 +14343,14 @@ def tidy_categories(request, qset_id):
         cat, sub = category_mapper.split_path(
             '{0} - {1}'.format(entry.category, entry.subcategory).strip(' -'))
         target = category_mapper.best_entry(cat, sub, keep)
-        elsewhere = (Tossup.objects.filter(category=entry).exclude(question_set=qset).count() +
-                     Bonus.objects.filter(category=entry).exclude(question_set=qset).count())
+        elsewhere = (Tossup.every.filter(category=entry).exclude(question_set=qset).count() +
+                     Bonus.every.filter(category=entry).exclude(question_set=qset).count())
         plan.append({
             'entry': entry,
             'cleaned': '{0} - {1}'.format(cat, sub).strip(' -'),
             'target': target,
-            'tossups': qset.tossup_set.filter(category=entry).count(),
-            'bonuses': qset.bonus_set.filter(category=entry).count(),
+            'tossups': Tossup.every.filter(question_set=qset).filter(category=entry).count(),
+            'bonuses': Bonus.every.filter(question_set=qset).filter(category=entry).count(),
             'elsewhere': elsewhere,
         })
 
@@ -13849,7 +14411,7 @@ def category_problems(request, qset_id):
                     model = Tossup if qtype == 'tossup' else Bonus if qtype == 'bonus' else None
                     if model is None or not qid.isdigit():
                         continue
-                    q = model.objects.filter(id=int(qid), question_set=qset).first()
+                    q = model.every.filter(id=int(qid), question_set=qset).first()
                     if q is None:
                         continue
                     q.category = entry
@@ -13862,7 +14424,7 @@ def category_problems(request, qset_id):
     problems = []
 
     def scan(model, qtype, answer_of):
-        for q in (model.objects.filter(question_set=qset)
+        for q in (model.every.filter(question_set=qset)
                   .select_related('category', 'packet', 'author__user')
                   .order_by('packet__packet_name', 'question_number')):
             entry = q.category
@@ -13880,10 +14442,7 @@ def category_problems(request, qset_id):
             })
 
     scan(Tossup, 'tossup', lambda t: _grid_answer_preview(t.tossup_answer))
-    scan(Bonus, 'bonus', lambda b: ' / '.join(filter(None, [
-        _grid_answer_preview(b.part1_answer, 20),
-        _grid_answer_preview(b.part2_answer, 20),
-        _grid_answer_preview(b.part3_answer, 20)])))
+    scan(Bonus, 'bonus', lambda b: _question_preview(b))
 
     return render(request, 'category_problems.html',
                   {'qset': qset, 'user': user, 'problems': problems,
@@ -14191,10 +14750,10 @@ def category_tags(request, qset_id):
                     qtype = request.POST.get('qtype', '')
                     qid = int(request.POST['question_id'])
                     if qtype == 'tossup':
-                        q = Tossup.objects.get(question_set=qset, id=qid)
+                        q = Tossup.every.get(question_set=qset, id=qid)
                         relation = tag.tossups
                     elif qtype == 'bonus':
-                        q = Bonus.objects.get(question_set=qset, id=qid)
+                        q = Bonus.every.get(question_set=qset, id=qid)
                         relation = tag.bonuses
                     else:
                         raise ValueError('Unknown question type')
@@ -14212,10 +14771,10 @@ def category_tags(request, qset_id):
                         question_set=qset, id=int(request.POST['suggestion_id']))
                     if action == 'accept_suggestion':
                         if sugg.question_type == 'tossup':
-                            sugg.tag.tossups.add(Tossup.objects.get(question_set=qset,
+                            sugg.tag.tossups.add(Tossup.every.get(question_set=qset,
                                                                     id=sugg.question_id))
                         else:
-                            sugg.tag.bonuses.add(Bonus.objects.get(question_set=qset,
+                            sugg.tag.bonuses.add(Bonus.every.get(question_set=qset,
                                                                    id=sugg.question_id))
                         message = 'Tagged "{0}"'.format(sugg.tag.name)
                     else:
@@ -14282,9 +14841,9 @@ def category_tags(request, qset_id):
     # with a hundred tags was two hundred round trips before the page could be
     # drawn. The filters are the ones the rows used to apply one tag at a time.
     tag_qs = tag_qs.prefetch_related(
-        Prefetch('tossups', queryset=Tossup.objects.filter(
+        Prefetch('tossups', queryset=Tossup.every.filter(
             question_set=qset).select_related('packet')),
-        Prefetch('bonuses', queryset=Bonus.objects.filter(
+        Prefetch('bonuses', queryset=Bonus.every.filter(
             question_set=qset).select_related('packet')))
     for tag in tag_qs:
         tags_by_path.setdefault(tag.category_path, []).append(tag)
@@ -14296,20 +14855,20 @@ def category_tags(request, qset_id):
     for path in sorted(tags_by_path, key=lambda p: (bool(p), p)):
         rows = []
         for tag in tags_by_path[path]:
-            all_tu, all_bs = list(tag.tossups.all()), list(tag.bonuses.all())
+            all_tu, all_bs, special = special_questions.split(tag.tossups.all(), tag.bonuses.all())
             tossups = [{'id': t.id,
                         'answer': _formatted_answer_preview(t.tossup_answer),
                         'location': '{0} #{1}'.format(t.packet.packet_name, t.question_number) if t.packet else 'Unassigned'}
                        for t in all_tu[:line_cap]]
             bonuses = [{'id': b.id,
-                        'answer': mark_safe(' / '.join(filter(None, [
-                            _formatted_answer_preview(b.part1_answer, 20),
-                            _formatted_answer_preview(b.part2_answer, 20),
-                            _formatted_answer_preview(b.part3_answer, 20)]))),
+                        'answer': _tag_row_answer(b),
                         'location': '{0} #{1}'.format(b.packet.packet_name, b.question_number) if b.packet else 'Unassigned'}
                        for b in all_bs[:line_cap]]
             row = tag.progress(len(all_tu), len(all_bs))
             row.update({'tag': tag, 'tossups': tossups, 'bonuses': bonuses,
+                        'special': [] if line_cap == 0 else [
+                            {'id': q.id, 'kind': kind, 'answer': _tag_row_answer(q)}
+                            for kind, qs in special for q in qs],
                         'tu_ids': [t.id for t in all_tu], 'bs_ids': [b.id for b in all_bs],
                         'tu_more': len(all_tu) - len(tossups),
                         'bs_more': len(all_bs) - len(bonuses)})
@@ -14462,9 +15021,9 @@ def recap(request, qset_id):
 
     # --- New questions created in the window ---
     new_questions = []
-    new_tu = (Tossup.objects.filter(question_set=qset, created_date__gte=since)
+    new_tu = (Tossup.every.filter(question_set=qset, created_date__gte=since)
               .select_related('packet', 'author__user', 'category').order_by('-created_date'))
-    new_bs = (Bonus.objects.filter(question_set=qset, created_date__gte=since)
+    new_bs = (Bonus.every.filter(question_set=qset, created_date__gte=since)
               .select_related('packet', 'author__user', 'category').order_by('-created_date'))
     if since_visit:
         new_tu = new_tu.exclude(author=user)
@@ -14479,7 +15038,7 @@ def recap(request, qset_id):
     for b in new_bs:
         new_questions.append({
             'date': b.created_date, 'qtype': 'bonus',
-            'answer': _grid_answer_preview(b.part1_answer),
+            'answer': _grid_answer_preview(special_questions.headline(b)),
             'author': str(b.author) if b.author else 'unknown',
             'category': str(b.category) if b.category else '',
             'location': location(b), 'edit_url': '/edit_bonus/{0}/'.format(b.id)})
@@ -14489,8 +15048,8 @@ def recap(request, qset_id):
     edit_items = []
     for model, hist_model, edit_url, preview in (
             (Tossup, TossupHistory, '/edit_tossup/', lambda q: _grid_answer_preview(q.tossup_answer)),
-            (Bonus, BonusHistory, '/edit_bonus/', lambda q: _grid_answer_preview(q.part1_answer))):
-        qs = model.objects.filter(question_set=qset).select_related('packet')
+            (Bonus, BonusHistory, '/edit_bonus/', lambda q: _grid_answer_preview(special_questions.headline(q)))):
+        qs = model.every.filter(question_set=qset).select_related('packet')
         hist_to_q = {q.question_history_id: q for q in qs if q.question_history_id}
         if not hist_to_q:
             continue
@@ -14516,8 +15075,8 @@ def recap(request, qset_id):
     # --- Recent comments across the set ---
     tu_ct = ContentType.objects.get_for_model(Tossup)
     bs_ct = ContentType.objects.get_for_model(Bonus)
-    tu_ids = [str(i) for i in qset.tossup_set.values_list('id', flat=True)]
-    bs_ids = [str(i) for i in qset.bonus_set.values_list('id', flat=True)]
+    tu_ids = [str(i) for i in Tossup.every.filter(question_set=qset).values_list('id', flat=True)]
+    bs_ids = [str(i) for i in Bonus.every.filter(question_set=qset).values_list('id', flat=True)]
     comments = (Comment.objects.filter(is_removed=False, submit_date__gte=since)
                 .filter(Q(content_type=tu_ct, object_pk__in=tu_ids) |
                         Q(content_type=bs_ct, object_pk__in=bs_ids))

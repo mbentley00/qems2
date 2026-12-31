@@ -29,6 +29,10 @@
 
     <a class="app-nav-item{% if '/type_questions/' in request.path %} active{% endif %}" href="/type_questions/{{ nav_active.id }}/">
         <i class="fa fa-keyboard"></i> New Question (Type)</a>
+    {% for kind in nav_active.enabled_special_kinds %}
+    <a class="app-nav-item" href="/add_special/{{ nav_active.id }}/{{ kind.key }}/">
+        <i class="fa fa-plus"></i> {{ kind.label }}</a>
+    {% endfor %}
     {% endif %}
 
     <div class="app-nav-section">Workspace</div>

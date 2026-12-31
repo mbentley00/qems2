@@ -21,6 +21,7 @@ import re
 from html import escape as _escape
 from html.entities import name2codepoint
 
+from . import special_questions
 from .utils import strip_markup, parenthetical_has_quotes, ends_with_pg_target
 from .pron_dict import suggest_guide_matches, context_snippet, guide_opener_at
 
@@ -1066,7 +1067,9 @@ def check_tossup(tu, guide=DEFAULT_GUIDE, disabled=None):
         issues.append(_issue(WARNING, msg, 'imperative', '', None,
                              _context_html(msg, plain, end - 1, end)))
 
-    if not _has_underline(tu.tossup_answer):
+    kind = getattr(tu, 'kind', '')
+    # The special types are often written without required parts marked
+    if not kind and not _has_underline(tu.tossup_answer):
         issues.append(_issue(WARNING, 'answer not underlined', 'underline'))
 
     if 'answer_format' in enabled:
@@ -1092,6 +1095,10 @@ def check_tossup(tu, guide=DEFAULT_GUIDE, disabled=None):
     if 'pg_possessive' in enabled:
         issues += _pg_possessive_issues('Question', text, 'tossup_text', quoted)
 
+    if kind:
+        issues += _part_issues(tu, [('Bonus', tu.bonus_text or '', 'bonus_text')],
+                               [('Bonus answer', tu.bonus_answer, 'bonus_answer')], enabled, quoted)
+
     return [i for i in issues if i['code'] in enabled]
 
 
@@ -1099,20 +1106,23 @@ def check_bonus(b, guide=DEFAULT_GUIDE, disabled=None):
     enabled = _enabled_codes(guide, disabled)
     issues = []
     quoted = _requires_quoted_guides(b)
-    leadin = b.leadin or ''
-    parts = [('Leadin', leadin, 'leadin'),
-             ('Part 1', b.part1_text or '', 'part1_text'),
-             ('Part 2', b.part2_text or '', 'part2_text'),
-             ('Part 3', b.part3_text or '', 'part3_text')]
+    # A lightning round's title is a heading, not prose
+    fields = [(label, getattr(b, field) or '', field)
+              for field, label in special_questions.text_fields(b) if field != 'title']
+    parts = [f for f in fields if not special_questions.is_answer_field(f[2])]
+    answers = [f for f in fields if special_questions.is_answer_field(f[2])]
+    if not getattr(b, 'kind', ''):
+        issues += _leadin_issues(b.leadin or '')
+        for label, ans, field in answers:
+            if ans.strip() and not _has_underline(ans):
+                issues.append(_issue(WARNING, '{0}: not underlined'.format(label),
+                                     'underline', label))
+    issues += _part_issues(b, parts, answers, enabled, quoted)
+    return [i for i in issues if i['code'] in enabled]
 
-    for label, raw, field in parts:
-        if raw.strip():
-            issues += _mechanical_issues(label, raw, field)
-            issues += _prose_issues(label, raw, field)
-            # Per part, not across the bonus: each part has its own answer, so
-            # "this novel" in one and "these poems" in another is correct.
-            issues += _mixed_identifier_issues(label, raw)
 
+def _leadin_issues(leadin):
+    issues = []
     plain_leadin = _plain(leadin)
     m = re.search(r'for ten points each', plain_leadin, re.IGNORECASE)
     if m:
@@ -1123,6 +1133,20 @@ def check_bonus(b, guide=DEFAULT_GUIDE, disabled=None):
                                 plain_leadin, m))
     if not re.search(r'for \d+ points each', plain_leadin, re.IGNORECASE):
         issues.append(_issue(INFO, 'Leadin: no "For 10 points each"', 'fpe', 'leadin'))
+    return issues
+
+
+def _part_issues(b, parts, answers, enabled, quoted):
+    """The checks that go part by part: `parts` and `answers` are (label, text,
+    field) for the prose and the answer lines."""
+    issues = []
+    for label, raw, field in parts:
+        if raw.strip():
+            issues += _mechanical_issues(label, raw, field)
+            issues += _prose_issues(label, raw, field)
+            # Per part, not across the bonus: each part has its own answer, so
+            # "this novel" in one and "these poems" in another is correct.
+            issues += _mixed_identifier_issues(label, raw)
 
     for label, raw, field in parts:
         if '(*)' in raw or '(+)' in raw:
@@ -1130,25 +1154,17 @@ def check_bonus(b, guide=DEFAULT_GUIDE, disabled=None):
             issues.append(_issue(WARNING, '{0}: power mark {1} not allowed in bonus'.format(label, mark),
                                  'power', label))
 
-    for label, ans in (('Answer 1', b.part1_answer), ('Answer 2', b.part2_answer), ('Answer 3', b.part3_answer)):
-        if (ans or '').strip() and not _has_underline(ans):
-            issues.append(_issue(WARNING, '{0}: not underlined'.format(label),
-                                 'underline', label))
-
     if 'answer_format' in enabled:
-        for label, ans in (('Answer 1', b.part1_answer), ('Answer 2', b.part2_answer),
-                           ('Answer 3', b.part3_answer)):
+        for label, ans, field in answers:
             issues += _answer_format_issues(label, ans)
 
     if 'answer_alts' in enabled:
-        for label, ans, field in (('Answer 1', b.part1_answer, 'part1_answer'),
-                                  ('Answer 2', b.part2_answer, 'part2_answer'),
-                                  ('Answer 3', b.part3_answer, 'part3_answer')):
+        for label, ans, field in answers:
             if (ans or '').strip():
                 issues += _answer_alt_issues(label, ans, field)
 
     if 'prompt_undirected' in enabled:
-        for label, ans in (('Answer 1', b.part1_answer), ('Answer 2', b.part2_answer), ('Answer 3', b.part3_answer)):
+        for label, ans, field in answers:
             issues += _prompt_direction_issues(label, ans)
 
     if 'pronunciation' in enabled:
@@ -1172,7 +1188,7 @@ def check_bonus(b, guide=DEFAULT_GUIDE, disabled=None):
             if raw.strip():
                 issues += _pg_possessive_issues(label, raw, field, quoted)
 
-    return [i for i in issues if i['code'] in enabled]
+    return issues
 
 
 # --- auto-apply ------------------------------------------------------------

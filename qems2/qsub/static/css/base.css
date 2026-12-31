@@ -179,6 +179,17 @@ html.qx-rich-pending .sa-instruction { visibility: hidden; }
     position: relative;
 }
 
+.jump-links a { margin-right: 1.25rem; white-space: nowrap; }
+
+/* What an empty line of a lightning round is for: drawn, never typed text. */
+.rich-editor > [data-hint]::before {
+    content: attr(data-hint);
+    float: left;
+    height: 0;
+    color: #9aa0ac;
+    pointer-events: none;
+}
+
 .rich-editor-toolbar {
     border: 1px solid #ccc;
     border-bottom: none;

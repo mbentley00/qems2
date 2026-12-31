@@ -29,10 +29,36 @@
 <div class="alert-box {% if message.tags == 'error' %}alert{% else %}{{ message.tags }}{% endif %}">{{ message }}</div>
 {% endfor %}
 
-<form method="post" action="/set_distribution/{{ qset.id }}/" id="sd-form">
+<form method="post" action="/set_distribution/{{ qset.id }}/" id="sd-form"{% if count_rows and qset.tossups_only %} class="sd-no-bonuses"{% endif %}>
 {% csrf_token %}
 <fieldset class="sd-fieldset"{% if not can_edit %} disabled{% endif %}>
 
+{% if count_rows %}
+<div class="sd-counts-head">
+    <label for="sd-packets">Packets</label>
+    <input id="sd-packets" name="num_packets" type="number" min="1" value="{{ form_packets }}">
+    {% if can_edit %}<a class="button secondary small" href="/packet_structure/{{ qset.id }}/">Edit packet structure</a>{% endif %}
+</div>
+<input type="hidden" id="sd-size-tu" value="{{ qset.tossups_per_packet }}">
+<input type="hidden" id="sd-size-bs" value="{{ qset.bonuses_per_packet }}">
+<div class="sd-counts-wrap">
+<table class="sd-counts">
+    <thead><tr><th>Question type</th><th class="num">Each packet</th><th class="num">Tiebreakers in each packet</th><th class="num">Extras in set</th><th class="num">Set total</th></tr></thead>
+    <tbody>
+    {% for r in count_rows %}
+        <tr data-slot="{{ r.slot }}" data-per="{{ r.per }}">
+            <th scope="row">{{ r.name }}</th>
+            <td class="num">{{ r.per }}</td>
+            <td class="num"><input type="number" min="0" class="sd-count-tb" name="{{ r.tiebreak_name }}" value="{{ r.tiebreak }}" aria-label="{{ r.name }}: tiebreakers in each packet"></td>
+            <td class="num"><input type="number" min="0" class="sd-count-extra" name="{{ r.extras_name }}" value="{{ r.extras }}" aria-label="{{ r.name }}: extras in set"></td>
+            <td class="num sd-count-total"></td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+<h4 class="sd-section-title">{% if qset.tossups_only %}Tossups{% else %}Tossups and bonuses{% endif %}</h4>
+{% else %}
 <div class="sd-size">
     <div class="sd-size-card">
         <label for="sd-packets">Packets</label>
@@ -42,10 +68,11 @@
     {% include "_set_distribution_pair.html" with name="tiebreak" label="Tiebreakers in each packet" tu=form.tiebreak_tu bs=form.tiebreak_bs per_set=tiebreak_per_set %}
     {% include "_set_distribution_pair.html" with name="extras" label="Extra questions in set" tu=form.extras_tu bs=form.extras_bs %}
 </div>
+{% endif %}
 
 <div class="sd-table">
     <div class="sd-row sd-row-head">
-        <div></div><div>Category</div><div>Sub-Categories</div><div class="num">TU / packet</div><div class="num">B / packet</div><div title="Categories with the same letter share their slots">Link</div>
+        <div></div><div>Category</div><div>Sub-Categories</div><div class="num">TU / packet</div><div class="num sd-bs-col">B / packet</div><div title="Categories with the same letter share their slots">Link</div>
         <div class="num sd-total-col" title="In packets, plus tiebreakers and extra questions">Set total</div><div class="num sd-written-col">Written</div><div class="sd-tags-col">Tags</div>
     </div>
     <div id="sd-lines">
@@ -126,6 +153,33 @@
         {{ set_totals.tu.extras_asked }} / {{ set_totals.bs.extras_asked }} set above.</p>
     {% endif %}
 </div>
+
+{% if special_sections %}
+<div class="sd-specials">
+    {% for s in special_sections %}
+    <section class="sd-special" data-slot="{{ s.kind.key }}">
+        <div class="sd-special-head">
+            <h4 class="sd-section-title">{{ s.kind.plural }}</h4>
+            {% if can_edit and s.rows %}<button type="button" class="button secondary tiny sd-fill">Fill from tossups</button>{% endif %}
+        </div>
+        <table class="sd-counts">
+            <thead><tr><th>Category</th><th class="num">Written</th><th class="num">In set</th></tr></thead>
+            <tbody>
+            {% for r in s.rows %}
+                <tr data-line="{{ r.line }}" data-share="{{ r.share|stringformat:'.6f' }}">
+                    <th scope="row">{{ r.name }}<input type="hidden" name="target_category_{{ s.kind.key }}" value="{{ r.name }}"></th>
+                    <td class="num">{{ r.written }}</td>
+                    <td class="num"><input type="number" min="0" class="sd-target" name="target_count_{{ s.kind.key }}" value="{{ r.count }}" aria-label="{{ s.kind.plural }} in set: {{ r.name }}"></td>
+                </tr>
+            {% endfor %}
+            </tbody>
+            <tfoot><tr><th scope="row">Any category</th><td class="num">{% if s.uncategorized %}{{ s.uncategorized }}{% endif %}</td><td class="num sd-left">{{ s.left }}</td></tr></tfoot>
+        </table>
+    </section>
+    {% endfor %}
+</div>
+{% if can_edit %}<div class="sd-actions" style="justify-content:flex-end"><button type="submit" class="button primary sd-save">Save</button></div>{% endif %}
+{% endif %}
 </fieldset>
 </form>
 
@@ -243,6 +297,38 @@
 .sd-size-card input { margin: 0; height: 36px; max-width: 140px; }
 .sd-size-label { display: block; font-size: 0.8rem; color: #6b7080; margin: 0 0 4px; font-weight: 600; }
 .sd-pair { display: flex; gap: 8px; }
+.sd-counts-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.sd-counts-head label { margin: 0; font-weight: 600; }
+.sd-counts-head input { width: 80px; height: 36px; margin: 0; text-align: center; }
+.sd-counts-head .button { margin: 0 0 0 auto; }
+.sd-counts-wrap { overflow-x: auto; margin-bottom: 22px; }
+table.sd-counts { width: 100%; margin: 0; background: #fff; border: 1px solid #e6e6ee; border-radius: 12px;
+    border-collapse: separate; border-spacing: 0; overflow: hidden; }
+table.sd-counts tr, table.sd-counts tr:nth-of-type(even) { background: transparent; }
+.sd-counts th, .sd-counts td { padding: 7px 14px; font-size: 0.9rem; text-align: left; border-bottom: 1px solid #efeff4; }
+.sd-counts tbody th { font-weight: 600; color: inherit; }
+.sd-counts thead th { background: #fafafc; font-size: 0.8rem; font-weight: 600; color: #565b66; }
+.sd-counts .num { text-align: right; font-variant-numeric: tabular-nums; }
+.sd-counts tbody:last-child tr:last-child > * { border-bottom: 0; }
+.sd-counts tfoot > tr > * { font-weight: 700; background: #fafafc; border-bottom: 0; }
+.sd-counts tbody td, .sd-counts tbody th { vertical-align: middle; }
+.sd-counts td input[type="number"] { display: block; width: 72px; height: 34px; margin: 0 0 0 auto; float: none; text-align: center; }
+.sd-count-total { font-weight: 700; }
+.sd-section-title { font-size: 1.15rem; margin: 0 0 10px; }
+.sd-specials { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 26px 20px; margin: 26px 0 14px; }
+.sd-special-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.sd-special-head .sd-section-title, .sd-special-head .button { margin: 0; }
+.sd-left.over { color: #b3261e; }
+/* A custom set with no plain bonuses has no count of them to give. */
+.sd-no-bonuses .sd-row { grid-template-columns: 54px minmax(130px, 1.2fr) minmax(110px, 1.6fr) 72px 56px 96px 84px 56px; }
+.sd-no-bonuses .sd-row > .sd-bs-col { display: none; }
+@media (max-width: 1250px) { .sd-no-bonuses .sd-row { grid-template-columns: 54px minmax(130px, 1.2fr) minmax(110px, 1.6fr) 72px 56px 96px 84px; } }
+@media (max-width: 1080px) { .sd-no-bonuses .sd-row { grid-template-columns: 54px minmax(130px, 1.2fr) minmax(110px, 1.6fr) 72px 56px 96px; } }
+@media (max-width: 900px) { .sd-no-bonuses .sd-row { grid-template-columns: 50px minmax(0, 1fr) 64px 56px; } }
+html[data-theme="dark"] table.sd-counts { background: var(--qx-card); border-color: var(--qx-border); }
+html[data-theme="dark"] .sd-counts th, html[data-theme="dark"] .sd-counts td { border-color: var(--qx-border); color: var(--qx-ink); }
+html[data-theme="dark"] .sd-counts thead th, html[data-theme="dark"] .sd-counts tfoot > tr > * { background: var(--qx-elevate); }
+html[data-theme="dark"] .sd-left.over { color: #ff8a80; }
 .sd-pair-total { display: block; margin-top: 4px; color: #8a8f9c; font-size: 0.75rem; }
 .sd-pair-field { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 0.78rem; color: #8a8f9c; font-weight: 400; }
 .sd-pair-field input { width: 64px; height: 36px; margin: 0; text-align: center; }
@@ -496,6 +582,41 @@ $(function () {
             ? fmt(tu) + ' of ' + fmt(stu) + ' tossups and ' + fmt(bs) + ' of ' + fmt(sbs) + ' bonuses per packet are assigned'
             : 'The categories come to ' + fmt(tu) + ' / ' + fmt(bs) + ' per packet; a packet is ' + fmt(stu) + ' / ' + fmt(sbs));
     }
+
+    // A custom set: each type's total, and how much of each special type's is
+    // still free to be about anything.
+    function updateCounts() {
+        var packets = Math.floor(num($('#sd-packets').val()));
+        $('.sd-counts-wrap tr[data-slot]').each(function () {
+            var $r = $(this), slot = $r.data('slot');
+            var total = packets * (num($r.data('per')) + num($r.find('.sd-count-tb').val())) + num($r.find('.sd-count-extra').val());
+            $r.find('.sd-count-total').text(total);
+            var $s = $('.sd-special[data-slot="' + slot + '"]').data('total', total), left = total;
+            $s.find('.sd-target').each(function () { left -= num(this.value); });
+            $s.find('.sd-left').text(left < 0 ? -left + ' too many' : left).toggleClass('over', left < 0);
+        });
+    }
+    $form.on('input', '#sd-packets, .sd-count-tb, .sd-count-extra, .sd-target', updateCounts);
+    $form.on('click', '.sd-fill', function () {
+        var $s = $(this).closest('.sd-special'), $rows = $s.find('tbody tr'), total = $s.data('total');
+        var weights = $rows.map(function () {
+            var $line = $lines.children('.sd-line[data-i="' + $(this).attr('data-line') + '"]');
+            return $line.find('.sd-delete').prop('checked') ? 0
+                : num($line.find('.sd-line-tu').val()) * parseFloat($(this).attr('data-share'));
+        }).get();
+        var sum = weights.reduce(function (a, b) { return a + b; }, 0);
+        if (!sum) { weights = weights.map(function () { return 1; }); sum = weights.length; }
+        var shares = weights.map(function (w) { return total * w / sum; });
+        var parts = shares.map(function (x) { return Math.floor(x + 1e-9); });
+        var rest = total - parts.reduce(function (a, b) { return a + b; }, 0);
+        shares.map(function (x, i) { return [Math.round((x - parts[i]) * 1e6), i]; })
+            .sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; })
+            .slice(0, rest).forEach(function (x) { parts[x[1]] += 1; });
+        $rows.each(function (i) { $(this).find('.sd-target').val(parts[i] || ''); });
+        updateCounts();
+        $form.trigger('change');
+    });
+    updateCounts();
 
     $form.on('click', '.sd-toggle', function () {
         var $line = $(this).closest('.sd-line').toggleClass('open');

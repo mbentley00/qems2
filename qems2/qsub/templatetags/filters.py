@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.template.defaultfilters import register
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
+from qems2.qsub import special_questions
 from qems2.qsub.models import *
 from qems2.qsub.utils import http_url, sanitize_html, strip_markup, get_formatted_question_html, get_answer_no_formatting
 from django.contrib.contenttypes.models import ContentType, ContentTypeManager
@@ -83,9 +84,10 @@ def tossup_answer(tossup):
 
 @register.filter(name='bonus_answers')
 def bonus_answers(bonus):
-     return mark_safe(answer_html(preview(get_primary_answer(bonus.part1_answer))) + '<br />'
-        + answer_html(preview(get_primary_answer(bonus.part2_answer))) + '<br />'
-        + answer_html(preview(get_primary_answer(bonus.part3_answer))))
+    if bonus.kind == special_questions.LIGHTNING:
+        return mark_safe(answer_html(preview(bonus.title)))
+    return mark_safe('<br />'.join(answer_html(preview(get_primary_answer(a)))
+                                   for a in special_questions.answers(bonus)))
 
 @register.filter(name='to_short_datetime')
 def to_short_datetime(date):
@@ -320,13 +322,33 @@ def without_alternates(line):
     return ' '.join(re.sub(r'\[[^\]]*\]?', ' ', line or '').split())
 
 
+@register.filter(name='kind_label')
+def kind_label(question):
+    """'Tossup', 'Bonus', or the question's special type."""
+    return special_questions.kind_label(question)
+
+
+@register.filter(name='slot_type')
+def slot_type(question):
+    """Which of a packet's number sequences a question belongs to."""
+    return special_questions.slot_type(question)
+
+
+@register.filter(name='question_title')
+def question_title(question):
+    """A special question as a browser tab names it."""
+    return short_preview(without_alternates(answer_no_formatting(special_questions.headline(question))))
+
+
 @register.filter(name='bonus_title')
 def bonus_title(bonus):
     """A bonus as a browser tab names it: "Vietnam / Spanish Civil War / Japan".
     The difficulty order some writers leave after the last answer, "(emh)", is
     not part of the answer."""
     parts = []
-    for line in (bonus.part1_answer, bonus.part2_answer, bonus.part3_answer):
+    lines = ([bonus.title] if bonus.kind == special_questions.LIGHTNING
+             else special_questions.answers(bonus))
+    for line in lines:
         answer = without_alternates(answer_no_formatting(line or ''))
         answer = re.sub(r'\s*\((?:emh|ehm|meh|mhe|hem|hme)\)\s*$', '', answer, flags=re.I)
         if answer:
@@ -553,6 +575,8 @@ def bonus_html(bonus):
 def bonus_leadin(bonus):
     # The leadin is HTML by now, so cut it as HTML: a plain cut could land in
     # the middle of a tag and break the table cell it is shown in.
+    if bonus.kind and not bonus.leadin:
+        return preview_html(question_html(bonus.part1_text or ''))
     return preview_html(bonus.leadin_to_html())
 
 @register.filter(name='bonus_html_verbose')

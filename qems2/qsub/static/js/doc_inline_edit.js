@@ -42,11 +42,16 @@
     // A question is edited as one text, laid out as the edit page's unified
     // editor lays it out: a tossup and its ANSWER: line, or a bonus's leadin
     // and then [10e] / ANSWER: for each part.
+    //
+    // One of the special types (a lightning round, say) arrives as its text
+    // already laid out, and the server reads it back: `special_text`.
     function joinWhole(qtype, fields) {
+        if (fields.special_text !== undefined) { return fields.special_text; }
         return qtype === 'tossup' ? joinTossup(fields) : joinBonus(fields);
     }
 
-    function splitWhole(qtype, text) {
+    function splitWhole(qtype, text, special) {
+        if (special) { return {special_text: String(text || '').trim()}; }
         return qtype === 'tossup' ? splitTossup(text) : splitBonus(text).fields;
     }
 
@@ -124,7 +129,7 @@
         // question's box needs one of its own.
         var $box = $('<textarea class="doc-edit-input expanding"></textarea>')
             .attr('id', 'doc-edit-' + key)
-            .attr('rows', qtype === 'bonus' ? 10 : 6)
+            .attr('rows', qtype === 'bonus' || entry.kind ? 10 : 6)
             .val(joinWhole(qtype, entry.fields))
             .appendTo($row);
         // The same rich editor the edit pages use, so formatting, paste
@@ -133,7 +138,8 @@
             // Line breaks allowed, as on the edit pages: reflowing a stored
             // question is most of what this box is for.
             window.QemsRichEditor.enhanceField($box[0],
-                {multiline: true, wholeBonus: qtype === 'bonus', showsPower: qtype === 'tossup'});
+                {multiline: true, wholeBonus: qtype === 'bonus' || !!entry.kind,
+                 showsPower: qtype === 'tossup'});
         }
 
         var $bar = $('<div class="doc-edit-bar"></div>').appendTo($editor);
@@ -146,7 +152,7 @@
         $q.addClass('doc-editing');
 
         open[key] = {
-            $q: $q, $editor: $editor, $text: $text, qtype: qtype, qid: qid,
+            $q: $q, $editor: $editor, $text: $text, qtype: qtype, qid: qid, kind: entry.kind || '',
             $box: $box, original: $.extend({}, entry.fields),
             revision: entry.revision, conflict: null, saving: false, note: null
         };
@@ -188,7 +194,7 @@
         var reg = window.QemsRichEditor && window.QemsRichEditor.get
             ? window.QemsRichEditor.get(st.$box.attr('id')) : null;
         if (reg && reg.syncDown) { reg.syncDown(); }
-        return splitWhole(st.qtype, st.$box.val());
+        return splitWhole(st.qtype, st.$box.val(), st.kind);
     }
 
     // The same, except that a field nobody has touched keeps its stored value:
@@ -299,7 +305,7 @@
     function commit(key, force) {
         var st = open[key];
         if (!st || st.saving || (!isDirty(key) && !force)) { return; }
-        if (st.qtype === 'bonus') {
+        if (st.qtype === 'bonus' && !st.kind) {
             var count = splitBonus(st.$box.val()).parts;
             if (count !== 3) {
                 setStatus(key, 'A bonus needs three [10] parts; this has ' + count + '.');
@@ -362,7 +368,7 @@
         var $meta = st.$q.find('.doc-meta');
         if (resp.length != null) {
             $meta.find('.doc-tag').filter(function () { return /^Length:/.test($(this).text()); })
-                .text('Length: ' + resp.length + '/' + resp.max_length)
+                .text('Length: ' + resp.length + (resp.max_length ? '/' + resp.max_length : ''))
                 .toggleClass('doc-tag-overlength', !!resp.over_length);
         }
         if (resp.changed_label) {

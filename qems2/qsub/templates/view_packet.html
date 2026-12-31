@@ -211,6 +211,20 @@ document.addEventListener('DOMContentLoaded', function () {
         <div class="doc-packet-name">{{ packet.packet_name }}</div>
     </div>
 
+    {% if doc_sections %}
+    {% for section in doc_sections %}
+        <h4 class="doc-section">{{ section.heading }}</h4>
+        <div class="doc-list">
+            {% for q in section.items %}
+            <div class="doc-question" id="q-{{ q.qtype }}-{{ q.id }}" data-qtype="{{ q.qtype }}"{% if q.slot %} data-slot="{{ q.slot }}"{% endif %} data-qid="{{ q.id }}" data-num="{{ q.number }}" data-edit-url="{{ q.edit_url }}">
+                {% if q.prefix %}<span class="doc-qlabel">{{ q.prefix }}{% if q.is_tiebreaker %} <span class="doc-tb">(Tiebreaker)</span>{% endif %}</span>{% endif %}
+                <span class="doc-qtext">{{ q.html|safe }}</span>
+                {% include "view_packet_meta.html" %}
+            </div>
+            {% endfor %}
+        </div>
+    {% endfor %}
+    {% else %}
     {% if order == 'interleaved' %}
         <div class="doc-list" id="doc-list-interleaved">
             {% for q in interleaved %}
@@ -244,17 +258,31 @@ document.addEventListener('DOMContentLoaded', function () {
             {% endfor %}
         </div>
     {% endif %}
+    {% for section in special_sections %}
+        <h4 class="doc-section">{{ section.heading }}</h4>
+        <div class="doc-list" id="doc-list-{{ section.kind.key }}">
+            {% for q in section.items %}
+            <div class="doc-question" id="q-{{ q.qtype }}-{{ q.id }}" data-qtype="{{ q.qtype }}" data-slot="{{ q.slot }}" data-qid="{{ q.id }}" data-num="{{ q.number }}" data-edit-url="{{ q.edit_url }}">
+                {% if q.prefix %}<span class="doc-qlabel">{{ q.prefix }}</span>{% endif %}
+                <span class="doc-qtext">{{ q.html|safe }}</span>
+                {% include "view_packet_meta.html" %}
+            </div>
+            {% endfor %}
+        </div>
+    {% endfor %}
+    {% endif %}
 </div>
 
 {% if not read_only %}
 {{ edit_payload|json_script:"doc-edit-payload" }}
-<script src="{% static 'js/doc_inline_edit.js' %}?v=2"></script>
+<script src="{% static 'js/doc_inline_edit.js' %}?v=3"></script>
 <script src="{% static 'js/doc_anchor_hover.js' %}?v=1"></script>
 {% endif %}
 
 <div class="doc-gutter" id="doc-gutter">
     {% for q in tossups %}{% include "view_packet_comment_card.html" %}{% endfor %}
     {% for q in bonuses %}{% include "view_packet_comment_card.html" %}{% endfor %}
+    {% for q in special_items %}{% include "view_packet_comment_card.html" %}{% endfor %}
 </div>
 </div>
 
@@ -295,6 +323,20 @@ document.addEventListener('DOMContentLoaded', function () {
         </div>
         {% endfor %}
         {% endif %}
+        {% for section in special_sections %}
+        <div class="swap-panel-section">{{ section.heading }}</div>
+        {% for q in section.items %}
+        <div class="swap-row" data-qtype="{{ q.qtype }}" data-slot="{{ q.slot }}" data-qid="{{ q.id }}" data-num="{{ q.number }}">
+            <span class="swap-row-num">{{ q.number }}</span>
+            <span class="swap-row-main">
+                <span class="swap-row-answer">{{ q.answer_preview }}</span>
+                <span class="swap-row-cat">{{ q.category }}</span>
+            </span>
+            <a href="#" class="swap-row-btn doc-swap-btn" data-qtype="{{ q.qtype }}" data-slot="{{ q.slot }}" data-qid="{{ q.id }}"
+               data-num="{{ q.number }}" title="Swap with a question in another packet"><i class="fa fa-right-left"></i></a>
+        </div>
+        {% endfor %}
+        {% endfor %}
     </div>
 </div>
 {% endif %}
@@ -674,6 +716,9 @@ $(function() {
         if (q.qtype === 'tossup') {
             text = plain ? QemsDiscord.tossupPlain(q.text, q.answer, q.author, q.category, qid)
                          : QemsDiscord.tossup(q.text, q.answer, q.author, q.category, qid);
+        } else if (q.qtype === 'special') {
+            text = (plain ? QemsDiscord.specialPlain : QemsDiscord.special)(
+                q.text, q.kind, q.author, q.category, qid);
         } else {
             text = plain ? QemsDiscord.bonusPlain(q.leadin, q.parts, q.author, q.category, qid)
                          : QemsDiscord.bonus(q.leadin, q.parts, q.author, q.category, qid);
@@ -1237,6 +1282,10 @@ $(function() {
         $('#toggle-swap-panel').trigger('click');
     });
 
+    // What a question is numbered and swapped among: its type, or a special
+    // type of its own.
+    function slotOf($el) { return String($el.data('slot') || $el.data('qtype')); }
+
     // Click one row, then another of the same type: the two trade places.
     $('#swap-panel').on('click', '.swap-row', function(e) {
         if ($(e.target).closest('.swap-row-btn').length) { return; }  // that's the dialog
@@ -1246,12 +1295,12 @@ $(function() {
             if (!$sel.length) { $row.addClass('selected'); }
             return;
         }
-        if ($sel.data('qtype') !== $row.data('qtype')) {
-            alert('Tossups swap with tossups and bonuses with bonuses.');
+        if (slotOf($sel) !== slotOf($row)) {
+            alert('Questions swap with others of the same type.');
             return;
         }
         $.post('/move_packet_question/', {
-            question_type: String($sel.data('qtype')),
+            question_type: slotOf($sel),
             question_id: $sel.data('qid'),
             target_packet_id: packetId,
             target_number: $row.data('num')
@@ -1325,10 +1374,10 @@ $(function() {
         e.stopPropagation();
         var $btn = $(this), $q = $btn.closest('.doc-question');
         swapSource = $btn.data('qid') ? {
-            qtype: $btn.data('qtype'), qid: $btn.data('qid'), num: $btn.data('num'),
+            qtype: slotOf($btn), qid: $btn.data('qid'), num: $btn.data('num'),
             answer: $btn.closest('.swap-row').find('.swap-row-answer').text()
         } : {
-            qtype: $q.data('qtype'), qid: $q.data('qid'), num: $q.data('num'),
+            qtype: slotOf($q), qid: $q.data('qid'), num: $q.data('num'),
             answer: $q.find('.doc-qlabel').text().replace(/\s+$/, '')
         };
         $('input[name="doc-swap-scope"][value="leaf"]').prop('checked', true);
@@ -1353,11 +1402,11 @@ $(function() {
     var dragPointerY = 0;
 
     function questionUnderPointer($item, pointerY) {
-        var qtype = String($item.data('qtype'));
+        var qtype = slotOf($item);
         var hit = null;
         $('.doc-question').each(function() {
             if (this === $item[0]) { return; }                       // not itself
-            if (String($(this).data('qtype')) !== qtype) { return; } // TU swaps with TU
+            if (slotOf($(this)) !== qtype) { return; } // TU swaps with TU
             var r = this.getBoundingClientRect();
             var top = r.top + window.pageYOffset;
             var bottom = r.bottom + window.pageYOffset;
@@ -1379,7 +1428,7 @@ $(function() {
         // move_packet_question swaps: the dragged question takes targetNum and
         // the question at targetNum takes the dragged question's old number.
         $.post('/move_packet_question/', {
-            question_type: String(ui.item.data('qtype')),
+            question_type: slotOf(ui.item),
             question_id: ui.item.data('qid'),
             target_packet_id: packetId,
             target_number: targetNum

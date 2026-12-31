@@ -3,7 +3,7 @@
     <span class="doc-tag">Author: {{ q.author }}</span>
     {% if q.editor %}<span class="doc-tag">Editor: {{ q.editor }}</span>{% endif %}
     <span class="doc-tag {% if q.edited %}doc-tag-edited{% else %}doc-tag-unedited{% endif %}">{% if q.edited %}Edited{% else %}Unedited{% endif %}</span>
-    <span class="doc-tag {% if q.length > q.max_length %}doc-tag-overlength{% endif %}">Length: {{ q.length }}/{{ q.max_length }}</span>
+    <span class="doc-tag {% if q.max_length and q.length > q.max_length %}doc-tag-overlength{% endif %}">Length: {{ q.length }}{% if q.max_length %}/{{ q.max_length }}{% endif %}</span>
     <span class="doc-tag">Changed: {{ q.changed_date|date:"m/d/y H:i" }}{% if q.changed_by %} by {{ q.changed_by }}{% endif %}</span>
     <a href="#" class="doc-tag doc-copy-discord" data-key="{{ q.qtype }}-{{ q.id }}" data-mode="spoiler" title="Copy to clipboard in Discord spoiler format">Discord (Spoilers)</a>
     <a href="#" class="doc-tag doc-copy-discord" data-key="{{ q.qtype }}-{{ q.id }}" data-mode="plain" title="Copy to clipboard in Discord format without spoilers">Discord (No Spoilers)</a>

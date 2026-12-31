@@ -27,7 +27,7 @@ from qems2.qsub.models import (QuestionSet, Distribution, DistributionEntry,
 from qems2.qsub.utils import (ACF_STYLE_TOSSUP, ACF_STYLE_BONUS,
                               QUESTION_CREATE)
 from qems2.qsub import signals as qems_signals
-from qems2.qsub import distribution_lines
+from qems2.qsub import distribution_lines, special_questions
 
 
 TOSSUP_HEADER = 'Tossup Question'
@@ -80,6 +80,10 @@ def _split_sections(rows):
     (export formats differ: older files lack the per-part difficulty columns)."""
     sections = {'tossup': [], 'bonus': [], 'dist': []}
     headers = {'tossup': [], 'bonus': [], 'dist': []}
+    special = {}
+    for kind in special_questions.KINDS:
+        special[special_questions.sheet_columns(kind.key)[0][0]] = kind.key
+        sections[kind.key], headers[kind.key] = [], []
     current = None
     for row in rows:
         if _row_is_blank(row):
@@ -94,6 +98,10 @@ def _split_sections(rows):
             current = 'bonus'
             headers['bonus'] = row
             continue
+        if head in special:
+            current = special[head]
+            headers[current] = row
+            continue
         if head == 'Category' and len(row) >= 2 and (row[1] or '').strip() == 'Subcategory':
             current = 'dist'
             headers['dist'] = row
@@ -101,6 +109,29 @@ def _split_sections(rows):
         if current is not None:
             sections[current].append(row)
     return sections, headers
+
+
+def _special_question(kind, row, cmap):
+    """An unsaved special question from its row (special_questions.sheet_columns)."""
+    question = kind.model(kind=kind.key)
+    parts = {}
+    for heading, field in special_questions.sheet_columns(kind.key):
+        value = _cell(row, cmap, heading)
+        if field.endswith('_difficulty'):
+            value = _difficulty(value)
+        n = re.match(r'part(\d+)_(\w+)$', field)
+        if n and int(n.group(1)) > 3:
+            parts.setdefault(int(n.group(1)), {})[n.group(2)] = value
+        else:
+            setattr(question, field, value)
+    for n in sorted(parts):
+        if any(parts[n].values()):
+            for name, value in parts[n].items():
+                question.set_extra_part(n, name, value)
+    problem = special_questions.problem(question)
+    if problem:
+        raise ValueError(problem[2])
+    return question
 
 
 def _col_map(header_row):
@@ -466,7 +497,7 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
         raise SetImportError('The uploaded file is empty.')
 
     sections, headers = _split_sections(rows)
-    if not sections['tossup'] and not sections['bonus']:
+    if not any(rows for name, rows in sections.items() if name != 'dist'):
         raise SetImportError(
             'No tossup or bonus rows found. The file must be in the format '
             'produced by "Export" (with "Tossup Question" / "Bonus Leadin" headers).')
@@ -494,6 +525,7 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
     tag_cache = {}
     created_tossups = []
     created_bonuses = []
+    parts_seen = 1      # the longest lightning round in the file
 
     # Search uses Postgres full-text over the maintained search_question_*
     # fields (set in save_question), so there's nothing to index here.
@@ -524,7 +556,8 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
             # Pre-create placeholder commenter accounts in the outer transaction
             # (not inside a per-row savepoint), so a row rollback can't leave the
             # user cache pointing at a User that no longer exists.
-            for sec, cmap in (('tossup', tmap), ('bonus', bmap)):
+            special_maps = [(k.key, _col_map(headers[k.key])) for k in special_questions.KINDS]
+            for sec, cmap in [('tossup', tmap), ('bonus', bmap)] + special_maps:
                 for crow in sections[sec]:
                     for uname, _text, _reply in _parse_comment_cell(_cell(crow, cmap, 'Comments')):
                         resolve(uname)
@@ -603,6 +636,49 @@ def import_set_from_file(uploaded_file, set_name, owner, target_set=None, create
                     tag_cache.clear()
                     summary['errors'].append('Bonus row skipped: {0}'.format(ex))
 
+            for key, cmap in special_maps:
+                kind = special_questions.BY_KEY[key]
+                made = 0
+                for row in sections[key]:
+                    try:
+                        with transaction.atomic():
+                            question = _special_question(kind, row, cmap)
+                            question.question_set = qset
+                            question.question_type = (acf_tossup_type if kind.base == 'tossup'
+                                                      else acf_bonus_type)
+                            question.category = category_lookup.get(_cell(row, cmap, 'Category').strip())
+                            question.author = resolve_author(_cell(row, cmap, 'Author'))
+                            question.author_text = resolve_author.credit(_cell(row, cmap, 'Author'))
+                            question.question_number = _to_int(_cell(row, cmap, 'Question Number'))
+                            question.edited = _to_bool(_cell(row, cmap, 'Edited'))
+                            question.proofread = bool(_cell(row, cmap, 'Proofreader').strip())
+                            question.read_carefully = _to_bool(_cell(row, cmap, 'Read Carefully'))
+                            question.locked = False
+                            question.save_question(edit_type=QUESTION_CREATE, changer=owner)
+                            is_tossup = kind.base == 'tossup'
+                            n_comments = _create_comments(
+                                question, tossup_ct if is_tossup else bonus_ct, site,
+                                _cell(row, cmap, 'Comments'), resolve)
+                            n_tags = apply_tags(qset, question, is_tossup,
+                                                _cell(row, cmap, 'Tags'), tag_cache)
+                        summary['comments'] += n_comments
+                        summary['tags'] += n_tags
+                        summary['tossups' if is_tossup else 'bonuses'] += 1
+                        made += 1
+                        parts_seen = max(parts_seen, special_questions.part_count(question)) \
+                            if key == special_questions.LIGHTNING else parts_seen
+                    except Exception as ex:
+                        tag_cache.clear()
+                        summary['errors'].append('{0} row skipped: {1}'.format(kind.label, ex))
+                if made and not kind.enabled(qset):
+                    # The file has them, so the set uses them.
+                    setattr(qset, kind.enabled_field, True)
+                    fields = [kind.enabled_field]
+                    if key == special_questions.LIGHTNING:
+                        qset.lightning_parts = parts_seen
+                        fields.append('lightning_parts')
+                    qset.save(update_fields=fields)
+
             # Estimate a packet count from the volume the set now holds
             # (default 20 questions/packet). Leaving num_packets at 0 would make
             # the packetize page's "recommended per packet" (set total /
@@ -636,8 +712,8 @@ def delete_question_set(qset):
     and the set's distribution."""
     tossup_ct = ContentType.objects.get_for_model(Tossup)
     bonus_ct = ContentType.objects.get_for_model(Bonus)
-    tossup_ids = [str(i) for i in Tossup.objects.filter(question_set=qset).values_list('id', flat=True)]
-    bonus_ids = [str(i) for i in Bonus.objects.filter(question_set=qset).values_list('id', flat=True)]
+    tossup_ids = [str(i) for i in Tossup.every.filter(question_set=qset).values_list('id', flat=True)]
+    bonus_ids = [str(i) for i in Bonus.every.filter(question_set=qset).values_list('id', flat=True)]
 
     # Comments are keyed by content type + object id, not a FK, so the cascade
     # won't remove them -- do it explicitly.
@@ -648,10 +724,10 @@ def delete_question_set(qset):
     # way: deleting the questions leaves the history behind, and every revision
     # row under it holds a full copy of the question's text. Left alone, a set
     # imported and deleted twice costs more storage than the set ever did.
-    history_ids = set(Tossup.objects.filter(question_set=qset)
+    history_ids = set(Tossup.every.filter(question_set=qset)
                       .exclude(question_history=None)
                       .values_list('question_history_id', flat=True))
-    history_ids |= set(Bonus.objects.filter(question_set=qset)
+    history_ids |= set(Bonus.every.filter(question_set=qset)
                        .exclude(question_history=None)
                        .values_list('question_history_id', flat=True))
 
@@ -661,9 +737,9 @@ def delete_question_set(qset):
         # Only histories nothing else still points at: a question moved between
         # sets keeps the history it arrived with, and that set still needs it.
         if history_ids:
-            still_used = set(Tossup.objects.filter(question_history_id__in=history_ids)
+            still_used = set(Tossup.every.filter(question_history_id__in=history_ids)
                              .values_list('question_history_id', flat=True))
-            still_used |= set(Bonus.objects.filter(question_history_id__in=history_ids)
+            still_used |= set(Bonus.every.filter(question_history_id__in=history_ids)
                               .values_list('question_history_id', flat=True))
             QuestionHistory.objects.filter(
                 id__in=history_ids - still_used).delete()

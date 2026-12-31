@@ -33,6 +33,8 @@ from html.parser import HTMLParser
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
+from . import packet_structure
+from . import special_questions
 from .utils import get_formatted_question_html
 
 _FONT_DIR = os.path.join(os.path.dirname(__file__), 'static', 'fonts')
@@ -616,6 +618,39 @@ def _bonus(pdf, bonus, num, opts):
     _ln(pdf, LINE_H + GAP)
 
 
+def _special(alone):
+    """The drawing function for a section of lightning rounds, related pairs or
+    single-part bonuses."""
+    def draw(pdf, question, num, opts):
+        quoted = _quoted_guides(question)
+        related = question.kind == special_questions.RELATED
+        if question.kind == special_questions.LIGHTNING:
+            _write_text(pdf, special_questions.plain(question.title), _SERIF, 'B', SIZE)
+            _ln(pdf, LINE_H)
+            if question.leadin:
+                _write_qems(pdf, question.leadin, quoted_guides=quoted)
+                _ln(pdf, LINE_H)
+        prefix = special_questions.number_prefix(question, num, alone)
+        if prefix:
+            _write_text(pdf, prefix, _SERIF, 'B', SIZE)
+        for i, (label, text, answer) in enumerate(special_questions.pairs(question)):
+            if i:
+                _ln(pdf, LINE_H)
+            if label:
+                _write_text(pdf, label + ' ', _SERIF, 'B', SIZE)
+            if related and i == 0:
+                _write_qems(pdf, text, all_power=question.is_all_power(),
+                            allow_superpower=question.superpower_enabled(), quoted_guides=quoted)
+            else:
+                _write_qems(pdf, text, quoted_guides=quoted)
+            _ln(pdf, LINE_H)
+            _write_text(pdf, 'ANSWER: ', _SERIF, '', SIZE)
+            _write_qems(pdf, answer, is_answer=True, quoted_guides=quoted)
+        _write_meta(pdf, _meta_line(question, opts))
+        _ln(pdf, LINE_H + GAP)
+    return draw
+
+
 def _atomic(pdf, render):
     """Draw something, moving it to the next page rather than letting it split.
 
@@ -769,7 +804,7 @@ def _text_block(pdf, text):
     _ln(pdf, GAP)
 
 
-def _careful_notes(pdf, tossups, bonuses):
+def _careful_notes(pdf, tossups, bonuses, special=()):
     """The answer lines flagged "read answer carefully", listed at the top of
     the packet so the moderator meets them before the room does.
 
@@ -785,6 +820,10 @@ def _careful_notes(pdf, tossups, bonuses):
         if getattr(bonus, 'read_carefully', False):
             parts = [getattr(bonus, 'part{0}_answer'.format(i), '') for i in range(1, 4)]
             flagged.append(('Bonus', num, bonus, [p for p in parts if p]))
+    for kind, questions in special:
+        for question, num in _numbered(questions):
+            if question.read_carefully:
+                flagged.append((kind.label, num, question, special_questions.answers(question)))
     if not flagged:
         return
     _write_text(pdf, 'Moderator \u2014 read these answer lines carefully:', _SERIF, 'B', SIZE)
@@ -800,7 +839,8 @@ def _careful_notes(pdf, tossups, bonuses):
     _ln(pdf, GAP)
 
 
-def build_packetized_pdf(set_name, groups, opts, credits=None, front_matter=None):
+def build_packetized_pdf(set_name, groups, opts, credits=None, front_matter=None,
+                         structured_by=None):
     """Build a packetized PDF.
 
     `groups` is an ordered list of (packet_name, tossups, bonuses). `opts` is a
@@ -819,22 +859,25 @@ def build_packetized_pdf(set_name, groups, opts, credits=None, front_matter=None
 
     Questions flagged "read answer carefully" are listed under all of that, as
     they are in the Word export.
+
+    `structured_by` is the set, when it is a custom one whose packets go section
+    by section.
     """
     pdf = _new_pdf()
 
-    for gi, (packet_name, tossups, bonuses) in enumerate(groups):
-        pdf.add_page()
-        _heading(pdf, '{0} {1}'.format(set_name or '', packet_name).strip(),
-                 TITLE_SIZE, space_after=10)
-        if gi == 0 and front_matter:
-            for block in front_matter:
-                _text_block(pdf, block)
-        elif gi == 0 and opts.get('credits') and credits:
-            _credits(pdf, credits[0], credits[1])
-        _careful_notes(pdf, _numbered(tossups), _numbered(bonuses))
+    def write_questions(tossups, bonuses, special, labelled, heading=None):
+        pending = [heading] if heading else []
+
+        def head(label):
+            """The section's own heading goes with its first question's, so
+            neither is left at the foot of a page."""
+            text = '\n'.join(pending + ([label] if label else []))
+            del pending[:]
+            return text or None
+
         if opts.get('interlace'):
             tus, bss = _numbered(tossups), _numbered(bonuses)
-            label = 'Questions' if (tus or bss) else None
+            label = head(None if heading else 'Questions') if (tus or bss) else None
             for i in range(max(len(tus), len(bss))):
                 if i < len(tus):
                     _section(pdf, label, [tus[i]], _tossup, opts)
@@ -846,9 +889,33 @@ def build_packetized_pdf(set_name, groups, opts, credits=None, front_matter=None
             # A "Tossups" heading over a packet that has only tossups says
             # there are bonuses somewhere, which there aren't; the headings are
             # only worth printing when they separate one kind from the other.
-            both = bool(tossups) and bool(bonuses)
-            _section(pdf, 'Tossups' if both else None, _numbered(tossups), _tossup, opts)
-            _section(pdf, 'Bonuses' if both else None, _numbered(bonuses), _bonus, opts)
+            for name, questions, draw in (('Tossups', tossups, _tossup), ('Bonuses', bonuses, _bonus)):
+                if questions:
+                    _section(pdf, head(name if labelled else None), _numbered(questions), draw, opts)
+        for kind, questions in special:
+            _section(pdf, head(special_questions.heading(kind, questions) if labelled else None),
+                     _numbered(questions), _special(len(questions) == 1), opts)
+
+    for gi, (packet_name, tossups, bonuses) in enumerate(groups):
+        pdf.add_page()
+        _heading(pdf, '{0} {1}'.format(set_name or '', packet_name).strip(),
+                 TITLE_SIZE, space_after=10)
+        if gi == 0 and front_matter:
+            for block in front_matter:
+                _text_block(pdf, block)
+        elif gi == 0 and opts.get('credits') and credits:
+            _credits(pdf, credits[0], credits[1])
+        tossups, bonuses, special = special_questions.split(tossups, bonuses)
+        _careful_notes(pdf, _numbered(tossups), _numbered(bonuses), special)
+        blocks = (packet_structure.arrange(structured_by, tossups, bonuses, special)
+                  if structured_by is not None else None)
+        if blocks is None:
+            write_questions(tossups, bonuses, special,
+                            bool(special) or (bool(tossups) and bool(bonuses)))
+            continue
+        for block in blocks:
+            write_questions(block['tossups'], block['bonuses'], block['special'], block['mixed'],
+                            block['heading'])
 
     _flush(pdf)
     out = pdf.output()

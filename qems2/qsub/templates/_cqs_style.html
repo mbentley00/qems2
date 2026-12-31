@@ -1,0 +1,64 @@
+{% comment %} The cards of the create and packet structure pages. {% endcomment %}
+<style>
+.cqs-card { background: #fff; border: 1px solid #e9e9ef; border-radius: 12px;
+    padding: 22px 26px; margin: 0 0 1rem; box-shadow: 0 1px 2px rgba(20,20,40,.04); }
+.cqs-heading { font-family: Georgia, "Times New Roman", serif; margin: 0 0 1rem; font-size: 1.3rem; }
+.cqs-note { color: #8a8f9c; font-size: 0.85rem; margin: -0.6rem 0 1rem; }
+.cqs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
+.cqs-field { display: flex; flex-direction: column; gap: 6px; }
+.cqs-field > label { font-weight: 600; font-size: 0.82rem; color: #565b66; margin: 0; }
+.cqs-field input, .cqs-field select { margin: 0; height: 42px; width: 100%; }
+.cqs-field small { color: #8a8f9c; font-size: 0.78rem; }
+.cqs-checks { display: flex; flex-direction: column; gap: 14px; }
+.cqs-check { display: flex; align-items: flex-start; gap: 10px;
+    font-weight: 600; color: #2b2f3a; cursor: pointer; }
+.cqs-check input { margin: 2px 0 0; flex: 0 0 auto; }
+.cqs-check small { display: block; font-weight: 400; color: #8a8f9c; margin-top: 3px;
+    /* Foundation shrinks and capitalises <small> inside a label. */
+    text-transform: none; font-size: 0.8rem; line-height: 1.4; }
+.cqs-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-bottom: 2rem; }
+.cqs-actions .button { margin: 0; }
+/* Distribution preview: what you're about to build the set on. */
+.cqs-dist-preview { margin-top: 18px; padding-top: 16px; border-top: 1px solid #f0f0f3; }
+.cqs-dist-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.cqs-dist-meta { color: #8a8f9c; font-size: 0.82rem; }
+.cqs-dist-table { width: 100%; font-size: 0.82rem; border-collapse: collapse; }
+.cqs-dist-table th { text-align: left; font-weight: 600; color: #565b66;
+    border-bottom: 1px solid #ececf0; padding: 3px 8px 5px 0; }
+.cqs-dist-table td { padding: 3px 8px 3px 0; border-bottom: 1px solid #f6f6f8; }
+.cqs-dist-table td.num, .cqs-dist-table th.num { text-align: right; padding-right: 14px; white-space: nowrap; }
+.cqs-dist-empty { color: #8a8f9c; font-size: 0.85rem; }
+.cqs-dist-scroll { max-height: 260px; overflow-y: auto; }
+.cqs-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.cqs-source { display: flex; gap: 10px; align-items: flex-start; padding: 14px 16px; border: 2px solid #e0e0ea;
+    border-radius: 12px; cursor: pointer; margin: 0; }
+.cqs-source:has(input:checked) { border-color: #6d28d9; background: #f8f4fe; }
+.cqs-source input { margin: 3px 0 0; }
+.cqs-source small { display: block; color: #6b7080; font-size: 0.8rem; margin-top: 4px; line-height: 1.4;
+    text-transform: none; font-weight: 400; }
+.cqs-label { font-weight: 600; font-size: 0.82rem; color: #565b66; }
+.cqs-pair { display: flex; flex-wrap: wrap; gap: 10px 14px; }
+.cqs-pair label { display: flex; align-items: center; gap: 6px; margin: 0; color: #8a8f9c; font-size: 0.85rem; }
+.cqs-field .cqs-pair input { width: 80px; text-align: center; }
+/* A tossup-only set has no bonuses to count. */
+.cqs-no-bonuses .cqs-pair label:has(input[name$="_bs"]),
+.cqs-no-bonuses .cqs-bonus-only { display: none; }
+.cqs-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cqs-req { color: #b3261e; font-weight: 700; }
+.cqs-req-legend { color: #8a8f9c; font-size: 0.8rem; }
+/* Django's field errors, shown under the field they belong to. */
+.cqs-field .errorlist { list-style: none; margin: 2px 0 0; padding: 0; color: #b3261e; font-size: 0.82rem; }
+.cqs-field:has(.errorlist) input, .cqs-field:has(.errorlist) select { border-color: #d9534f; }
+.cqs-panel { display: none; }
+.cqs-panel.on { display: block; }
+.cqs-field-checks { justify-content: center; gap: 12px; }
+.cqs-field-checks .cqs-check input { height: auto; width: auto; margin: 3px 0 0; }
+.cqs-field-checks .cqs-check small { text-transform: none; }
+@media (max-width: 760px) { .cqs-grid, .cqs-sources { grid-template-columns: 1fr; } }
+html[data-theme="dark"] .cqs-source { border-color: var(--qx-border); }
+html[data-theme="dark"] .cqs-source:has(input:checked) { background: var(--qx-card); border-color: #8b5cf6; }
+html[data-theme="dark"] .cqs-card { background: var(--qx-card); border-color: var(--qx-border); }
+html[data-theme="dark"] .cqs-heading, html[data-theme="dark"] .cqs-check { color: var(--qx-ink); }
+html[data-theme="dark"] .cqs-dist-table th { border-bottom-color: var(--qx-border); }
+html[data-theme="dark"] .cqs-dist-table td { border-bottom-color: var(--qx-border); }
+</style>

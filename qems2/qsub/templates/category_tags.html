@@ -213,6 +213,9 @@ its one category, since that is the whole page then.
                         {% for q in row.tossups %}
                         <div class="tag-a-line"><span class="tag-a-kind">T:</span><a href="/edit_tossup/{{ q.id }}/" title="{{ q.location }}">{{ q.answer }}</a></div>
                         {% endfor %}
+                        {% for q in row.special %}
+                        <div class="tag-a-line"><span class="tag-a-kind">{{ q.kind.label }}:</span><a href="/edit_{{ q.kind.base }}/{{ q.id }}/">{{ q.answer }}</a></div>
+                        {% endfor %}
                         {% if row.tu_more %}<div class="tag-a-line tag-a-more"><a href="/category_tags/{{ qset.id }}/tag/{{ row.tag.id }}/">+{{ row.tu_more }} more</a></div>{% endif %}
                     </td>
                     <td class="{% if row.bs_over %}tag-over{% elif row.bs_complete %}tag-complete{% else %}tag-incomplete{% endif %}">
@@ -382,7 +385,7 @@ time, and where the questions nobody has tagged stand out.
             {% for q in focus_questions.rows %}
             <tr class="{% if q.untagged %}tag-q-untagged{% endif %}"
                 data-qtype="{{ q.qtype }}" data-qid="{{ q.id }}">
-                <td>{{ q.qtype|capfirst }}</td>
+                <td>{{ q.type }}</td>
                 <td><a href="{{ q.edit_url }}">{{ q.answer }}</a></td>
                 <td>{% if q.location %}{{ q.location }}{% else %}<span class="tag-muted">Unassigned</span>{% endif %}</td>
                 <td>{{ q.author }}</td>

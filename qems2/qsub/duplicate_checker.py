@@ -2,6 +2,7 @@ import re
 import string
 from collections import defaultdict
 
+from . import special_questions
 from .utils import get_answer_no_formatting, get_primary_answer, strip_markup
 
 # Common English stopwords to exclude from clue comparison. Kept deliberately
@@ -108,6 +109,23 @@ def _get_category_str(obj):
     return ''
 
 
+def _with_parts(qset, *related):
+    """Every question of a set with parts to look at one by one."""
+    from .models import Tossup, Bonus
+    yield from Bonus.every.filter(question_set=qset).select_related(*related)
+    yield from Tossup.every.filter(question_set=qset, kind=special_questions.RELATED).select_related(*related)
+
+
+def _parts(question):
+    """[(label, answer, text)] for a question's bonus parts. A tossup has none,
+    unless it is a related pair."""
+    return [p for p in special_questions.labelled_answers(question) if p[0]]
+
+
+def _qtype(question):
+    return 'tossup' if hasattr(question, 'tossup_text') else 'bonus'
+
+
 def find_duplicates(qset):
     """Find duplicate answers across all questions in a question set.
 
@@ -125,7 +143,7 @@ def find_duplicates(qset):
     # Collect tossups. author__user, not just author: Writer.__str__ reads
     # its User, so stopping at the Writer costs a query per question -- 10,722
     # of them on the archive, which was most of this function's runtime.
-    for tu in Tossup.objects.filter(question_set=qset).select_related('category', 'author__user'):
+    for tu in Tossup.every.filter(question_set=qset).select_related('category', 'author__user'):
         norm = normalize_answer(tu.tossup_answer)
         if not norm:
             continue
@@ -140,13 +158,9 @@ def find_duplicates(qset):
             'part_label': None,
         })
 
-    # Collect bonus parts
-    for bonus in Bonus.objects.filter(question_set=qset).select_related('category', 'author__user'):
-        parts = [
-            ('Part 1', bonus.part1_answer, bonus.part1_text),
-            ('Part 2', bonus.part2_answer, bonus.part2_text),
-            ('Part 3', bonus.part3_answer, bonus.part3_text),
-        ]
+    # Collect bonus parts, and the follow-ups of related tossup/bonus pairs
+    for bonus in _with_parts(qset, 'category', 'author__user'):
+        parts = _parts(bonus)
         for part_label, answer, text in parts:
             if not answer:
                 continue
@@ -154,7 +168,7 @@ def find_duplicates(qset):
             if not norm:
                 continue
             entries.append({
-                'type': 'bonus',
+                'type': _qtype(bonus),
                 'id': bonus.id,
                 'answer_raw': answer,
                 'answer_normalized': norm,
@@ -240,11 +254,7 @@ def find_duplicates(qset):
 def answer_norms(question, qtype):
     """The normalized answers a question is matched on: one for a tossup, one
     per non-empty part for a bonus. Works on an unsaved question too."""
-    if qtype == 'tossup':
-        answers = (question.tossup_answer,)
-    else:
-        answers = (question.part1_answer, question.part2_answer, question.part3_answer)
-    return set(n for n in (normalize_answer(a) for a in answers) if n)
+    return set(n for n in (normalize_answer(a) for a in special_questions.answers(question)) if n)
 
 
 def build_answer_index(qset):
@@ -264,7 +274,7 @@ def build_answer_index(qset):
     def add(norm, entry):
         index.setdefault(norm, []).append(entry)
 
-    for tu in Tossup.objects.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
+    for tu in Tossup.every.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
         n = normalize_answer(tu.tossup_answer)
         if not n:
             continue
@@ -274,14 +284,12 @@ def build_answer_index(qset):
                 'packet': tu.packet.packet_name if tu.packet else ''})
         seq += 1
 
-    for bonus in Bonus.objects.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
-        for label, ans in (('Part 1', bonus.part1_answer),
-                           ('Part 2', bonus.part2_answer),
-                           ('Part 3', bonus.part3_answer)):
+    for bonus in _with_parts(qset, 'category', 'author__user', 'packet'):
+        for label, ans, _text in _parts(bonus):
             n = normalize_answer(ans)
             if not n:
                 continue
-            add(n, {'type': 'bonus', 'id': bonus.id, 'answer_raw': ans,
+            add(n, {'type': _qtype(bonus), 'id': bonus.id, 'answer_raw': ans,
                     'category_str': _get_category_str(bonus), 'author': str(bonus.author),
                     'part_label': label, 'seq': seq,
                     'packet': bonus.packet.packet_name if bonus.packet else ''})
@@ -326,25 +334,31 @@ def find_answer_matches(qset, question, qtype):
 
     hits = []  # (seq, type, id, answer_raw, part_label), in set order
     seq = 0
-    for tu_id, answer in Tossup.objects.filter(question_set=qset).values_list('id', 'tossup_answer'):
+    for tu_id, answer in Tossup.every.filter(question_set=qset).values_list('id', 'tossup_answer'):
         if normalize_answer(answer) in norms and exclude != ('tossup', tu_id):
             hits.append((seq, 'tossup', tu_id, answer, None))
         seq += 1
-    for b_id, a1, a2, a3 in Bonus.objects.filter(question_set=qset).values_list(
-            'id', 'part1_answer', 'part2_answer', 'part3_answer'):
-        for label, answer in (('Part 1', a1), ('Part 2', a2), ('Part 3', a3)):
+    for b_id, a1, a2, a3, extra in Bonus.every.filter(question_set=qset).values_list(
+            'id', 'part1_answer', 'part2_answer', 'part3_answer', 'extra_parts'):
+        for label, answer in [('Part 1', a1), ('Part 2', a2), ('Part 3', a3)] + [
+                ('Part {0}'.format(n), part.get('answer')) for n, part in enumerate(extra or [], 4)]:
             if normalize_answer(answer) in norms and exclude != ('bonus', b_id):
                 hits.append((seq, 'bonus', b_id, answer, label))
             seq += 1
+    for tu_id, answer in Tossup.every.filter(
+            question_set=qset, kind=special_questions.RELATED).values_list('id', 'bonus_answer'):
+        if normalize_answer(answer) in norms and exclude != ('tossup', tu_id):
+            hits.append((seq, 'tossup', tu_id, answer, 'Bonus'))
+        seq += 1
     if not hits:
         return []
 
     found = {}
-    for tu in Tossup.objects.filter(
+    for tu in Tossup.every.filter(
             id__in=[h[2] for h in hits if h[1] == 'tossup']).select_related(
             'category', 'author__user', 'packet'):
         found[('tossup', tu.id)] = tu
-    for bonus in Bonus.objects.filter(
+    for bonus in Bonus.every.filter(
             id__in=[h[2] for h in hits if h[1] == 'bonus']).select_related(
             'category', 'author__user', 'packet'):
         found[('bonus', bonus.id)] = bonus
@@ -387,11 +401,9 @@ def find_internal_issues(qset):
     issues = []
 
     # Check bonuses for repeated part answers
-    for bonus in Bonus.objects.filter(question_set=qset).select_related('category', 'author__user'):
+    for bonus in Bonus.every.filter(question_set=qset).select_related('category', 'author__user'):
         parts = []
-        for label, answer in [('Part 1', bonus.part1_answer),
-                               ('Part 2', bonus.part2_answer),
-                               ('Part 3', bonus.part3_answer)]:
+        for label, answer, _text in _parts(bonus):
             if answer:
                 parts.append((label, normalize_answer(answer), answer))
 
@@ -421,7 +433,7 @@ def find_internal_issues(qset):
             })
 
     # Check tossups for clue reuse (repeated content across sentences)
-    for tu in Tossup.objects.filter(question_set=qset).select_related('category', 'author__user'):
+    for tu in Tossup.every.filter(question_set=qset).select_related('category', 'author__user'):
         sentences = _split_sentences(tu.tossup_text)
         if len(sentences) < 2:
             continue
@@ -491,7 +503,7 @@ def _collect_repeat_entries(qset):
             return 'Unassigned'
         return '{0} #{1}'.format(question.packet.packet_name, question.question_number or '?')
 
-    for tu in Tossup.objects.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
+    for tu in Tossup.every.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
         norm = normalize_answer(tu.tossup_answer)
         if not norm:
             continue
@@ -504,15 +516,13 @@ def _collect_repeat_entries(qset):
             'author': str(tu.author), 'location': location(tu),
         })
 
-    for bonus in Bonus.objects.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
-        for part_label, answer, text in [('Part 1', bonus.part1_answer, bonus.part1_text),
-                                         ('Part 2', bonus.part2_answer, bonus.part2_text),
-                                         ('Part 3', bonus.part3_answer, bonus.part3_text)]:
+    for bonus in _with_parts(qset, 'category', 'author__user', 'packet'):
+        for part_label, answer, text in _parts(bonus):
             norm = normalize_answer(answer) if answer else ''
             if not norm:
                 continue
             entries.append({
-                'type': 'bonus', 'id': bonus.id, 'part_label': part_label,
+                'type': _qtype(bonus), 'id': bonus.id, 'part_label': part_label,
                 'answer_raw': answer, 'answer_normalized': norm,
                 'tokens': frozenset(_distinctive_tokens(norm)),
                 'all_tokens': frozenset(w for w in norm.split() if w not in STOPWORDS),
@@ -638,17 +648,17 @@ def find_topic_repeats(qset):
 
     # --- 3. Answer mentioned in another question's text ---
     question_texts = []
-    for tu in Tossup.objects.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
+    for tu in Tossup.every.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
         question_texts.append({
             'type': 'tossup', 'id': tu.id, 'part_label': None,
-            'plain': ' {0} '.format(_plain_words(tu.tossup_text)),
+            'plain': ' {0} '.format(_plain_words(' '.join(special_questions.prose(tu)))),
             'answer_raw': tu.tossup_answer,
             'category_str': _get_category_str(tu), 'author': str(tu.author),
             'location': '{0} #{1}'.format(tu.packet.packet_name, tu.question_number) if tu.packet else 'Unassigned',
             'text_preview': '', 'text': tu.tossup_text,
         })
-    for bonus in Bonus.objects.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
-        text = ' '.join(filter(None, [bonus.leadin, bonus.part1_text, bonus.part2_text, bonus.part3_text]))
+    for bonus in Bonus.every.filter(question_set=qset).select_related('category', 'author__user', 'packet'):
+        text = ' '.join(special_questions.prose(bonus))
         question_texts.append({
             'type': 'bonus', 'id': bonus.id, 'part_label': '',
             'plain': ' {0} '.format(_plain_words(text)),

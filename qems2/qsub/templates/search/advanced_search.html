@@ -40,6 +40,8 @@ what was searched, so the refill can select it again.
                     <option value="both">Tossups and bonuses</option>
                     <option value="tossup"{% if params.type == 'tossup' %} selected{% endif %}>Tossups</option>
                     <option value="bonus"{% if params.type == 'bonus' %} selected{% endif %}>Bonuses</option>
+                    {% for c in kind_choices %}<option value="{{ c.kind.key }}" data-kind="1"{% if params.type == c.kind.key %} selected{% endif %}>{{ c.kind.plural }}</option>
+                    {% endfor %}
                 </select>
             </label>
 
@@ -160,6 +162,7 @@ what was searched, so the refill can select it again.
 </form>
 
 {{ choices_by_set|json_script:"adv-choices" }}
+{% if kind_choices %}{{ kinds_by_set|json_script:"adv-kinds" }}{% endif %}
 <script>
 $(function () {
     var choices = JSON.parse(document.getElementById('adv-choices').textContent);
@@ -181,6 +184,22 @@ $(function () {
         });
     }
     fill();
+{% if kind_choices %}
+    // The special question types are only offered for a set that uses them.
+    var kinds = JSON.parse(document.getElementById('adv-kinds').textContent);
+    var $type = $('#adv-form select[name=type]');
+    var $special = $type.find('[data-kind]');
+    function fillKinds() {
+        var used = kinds[$set.val()] || [];
+        var keep = $type.val();
+        $special.detach().filter(function () { return used.indexOf(this.value) >= 0; }).appendTo($type);
+        $type.children('[value=both]').text(used.length ? 'All types' : 'Tossups and bonuses');
+        $type.val(keep);
+        if ($type.val() === null) { $type.val('both'); }
+    }
+    fillKinds();
+    $set.on('change', fillKinds);
+{% endif %}
 
     // A filter that has been set looks set: the control and its label take
     // the accent, so what is narrowing the search can be read at a glance
@@ -230,7 +249,7 @@ $(function () {
 {% if ran %}
 <div class="sr-head">
     <h4 class="sr-title">{% if truncated %}First {{ result|length }} of {{ total }} results{% else %}{{ total }} result{{ total|pluralize }}{% endif %}</h4>
-    <span class="sr-split">{{ tossup_count }} tossup{{ tossup_count|pluralize }} &middot; {{ bonus_count }} bonus{{ bonus_count|pluralize:"es" }}</span>
+    <span class="sr-split">{% for t in tally %}{{ t }}{% if not forloop.last %} &middot; {% endif %}{% endfor %}</span>
 </div>
 {% if result %}
 <div class="search-results-wrap">

@@ -11,6 +11,7 @@ from django.utils import timezone
 from qems2.qsub.models import *
 from qems2.qsub.utils import *
 from qems2.qsub.model_utils import *
+from qems2.qsub import packet_structure, special_questions
 
 # TODO: Add tests
 def create_acf_packet(qset, packet_name, created_by, regular_distribution, tiebreaker_distribution):
@@ -827,6 +828,12 @@ def auto_packetize(qset, num_packets, tossups_per_packet, bonuses_per_packet,
     Tossup.objects.bulk_update(changed_tossups, ['packet', 'question_number'], batch_size=200)
     Bonus.objects.bulk_update(changed_bonuses, ['packet', 'question_number'], batch_size=200)
 
+    # The special question types have no category quotas: each packet gets its
+    # number of them, and the rest wait in Extras like everything else.
+    for kind in special_questions.enabled_kinds(qset):
+        kind.questions(question_set=qset).update(packet=None, question_number=None)
+    special_questions.place_loose(qset, extras=extras_packet)
+
     # Group minimums a packet ended up short of: the packetizer never breaks
     # a maximum to meet one, so this is where a set short of questions shows.
     for key, quota in sorted(quotas.items(), key=lambda kv: str(kv[0])):
@@ -987,9 +994,9 @@ def place_unpacketized(qset, created_by, seed=None):
     -> {'placed', 'prior' (undo states), 'left', 'created' (packets)}"""
     rnd = random.Random(seed)
     out = {'placed': 0, 'prior': [], 'left': 0, 'created': 0}
-    kinds = [('tu', 'tossup', Tossup, qset.tossups_per_packet or 20)]
+    kinds = [('tu', 'tossup', Tossup, packet_structure.per_packet(qset, 'tossup'))]
     if not qset.tossups_only:
-        kinds.append(('bs', 'bonus', Bonus, qset.bonuses_per_packet or 20))
+        kinds.append(('bs', 'bonus', Bonus, packet_structure.per_packet(qset, 'bonus')))
 
     loose = {}
     for qtype, name, model, per in kinds:

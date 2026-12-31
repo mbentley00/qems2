@@ -272,12 +272,24 @@ $(function () {
     // What the writer has typed — the form fields, which the rich editor keeps
     // in sync. On the bonus page the unified editor is what's on screen and the
     // per-part fields only catch up on submit, so pull its text down first.
+    function specialText() {
+        var reg = window.QemsRichEditor && window.QemsRichEditor.get('id_special_text');
+        if (reg && reg.syncDown) { reg.syncDown(); }
+        return $('#id_special_text').val() || '';
+    }
+
     function draftFields() {
         if (window.qemsSyncBonusUnified) { window.qemsSyncBonusUnified(); }
         var names = qtype === 'tossup'
             ? ['tossup_text', 'tossup_answer']
             : ['leadin', 'part1_text', 'part1_answer', 'part2_text', 'part2_answer', 'part3_text', 'part3_answer'];
         var data = { question_type: qtype, qset_id: qsetId, question_id: qid || '' };
+        var $special = $('#id_special_text');
+        if ($special.length) {
+            data.kind = $special.attr('data-kind');
+            data.special_text = specialText();
+            return data;
+        }
         $.each(names, function (_, n) { data[n] = $('#id_' + n).val() || ''; });
         return data;
     }
@@ -305,7 +317,14 @@ $(function () {
             var $el = $(sel);
             if ($el.length) { fields.push({ name: name, text: $el.val() || '' }); }
         }
-        if (qtype === 'tossup') {
+        if ($('#id_special_text').length) {
+            // The prose alone: no numbers, labels or answer lines
+            fields.push({ name: 'Question', text: specialText().split('\n').filter(function (line) {
+                return !/^\s*ANSWER:/i.test(line);
+            }).map(function (line) {
+                return line.replace(/^\s*(?:\d{1,2}[.)]|BONUS:)\s*(?:\[\d*[emh]?\]\s*)?/i, '');
+            }).join('\n') });
+        } else if (qtype === 'tossup') {
             add('Question', '#id_tossup_text');
         } else {
             add('Leadin', '#id_leadin');

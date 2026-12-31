@@ -37,7 +37,7 @@
             {% if c.required %}
                 <span><strong>{{ c.percent }}%</strong> written</span>
                 {% if c.is_editor %}
-                <span>{% if c.tu_left or c.bs_left %}{{ c.tu_left }} tossup{{ c.tu_left|pluralize }}{% if not q.tossups_only %} &middot; {{ c.bs_left }} bonus{{ c.bs_left|pluralize:"es" }}{% endif %} to go{% else %}All written{% endif %}</span>
+                <span>{% if c.tu_left or c.bs_left or c.special_left %}{{ c.tu_left }} tossup{{ c.tu_left|pluralize }}{% if not q.tossups_only %} &middot; {{ c.bs_left }} bonus{{ c.bs_left|pluralize:"es" }}{% endif %}{% if c.special_left %} &middot; {{ c.special_left }} other{% endif %} to go{% else %}All written{% endif %}</span>
                 {% else %}
                 <span>You&rsquo;ve written {{ c.mine }}</span>
                 {% endif %}

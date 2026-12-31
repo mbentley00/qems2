@@ -1,0 +1,21 @@
+{% comment %}
+A table for each special question type (see special_questions.py) among some
+questions. Nothing at all on a set that uses none.
+
+Context: special_tables (from views._special_tables) and table_columns, and
+jump_links on a page that has links between its tables.
+{% endcomment %}
+{% for t in special_tables %}
+{% if jump_links %}{% include "_jump_links.html" with here=t.kind.key %}{% endif %}
+<div id="special-{{ t.kind.key }}" style="overflow-x: auto;">
+    <div class="panel header radius text-center"><strong>{{ t.kind.plural }}</strong></div>
+    <table class="tablesorter table-striped table-hover">
+        <thead><tr>{% for col in table_columns %}<th class="qtable-col-{{ col.key }}">{{ col.label }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for q in t.questions %}
+        <tr>{% include "_question_table_cells.html" with qtype=t.kind.base columns=table_columns %}</tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endfor %}

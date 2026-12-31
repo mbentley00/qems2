@@ -14,7 +14,7 @@
     {% block content %}
 
     {% include "_all_questions_pager.html" %}
-    <p><a href="#bonuses">Jump to bonuses</a></p>
+    {% include "_jump_links.html" with here="tossups" %}
     <div id="tossups">
         <div class="panel header radius text-center"><strong>Tossups</strong></div>
         <table class="tablesorter table-striped table-hover" id="all-questions-tossup-table">
@@ -57,7 +57,7 @@
         </table>
     </div>
 
-    <p><a href="#tossups">Jump to tossups</a></p>
+    {% include "_jump_links.html" with here="bonuses" %}
     <div id="bonuses">
         <div class="panel header radius text-center"><strong>Bonuses</strong></div>
         <table class="tablesorter table-striped table-hover" id="all-questions-bonus-table">
@@ -99,9 +99,9 @@
             </tbody>
         </table>
     </div>
+    {% with table_columns=qset.question_table_headers %}{% include "_special_tables.html" with jump_links=1 %}{% endwith %}
 
-    <p><a href="#tossups">Jump to tossups</a></p>
-    <p><a href="#bonuses">Jump to bonuses</a></p>
+    {% include "_jump_links.html" %}
     {% include "_all_questions_pager.html" %}
 
     <style>

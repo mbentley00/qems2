@@ -26,6 +26,7 @@
         <form action="/type_questions/" method="post" id="type-questions">
             {% csrf_token %}
             {{ form }}
+            {% if skeletons %}{{ skeletons|json_script:"question-skeletons" }}{% endif %}
             {% comment %}
             Live character counts for what's in the box. The box holds a run of
             questions, so this counts each one separately, by its own type's
@@ -239,7 +240,7 @@ $(function () {
         var parts = [];
         if (resp.tossups) { parts.push(resp.tossups + ' tossup' + (resp.tossups === 1 ? '' : 's')); }
         if (resp.bonuses) { parts.push(resp.bonuses + ' bonus' + (resp.bonuses === 1 ? '' : 'es')); }
-        var summary = parts.join(', ');
+        var summary = parts.concat(resp.specials || []).join(', ');
         if (resp.over) { summary += ' — ' + resp.over + ' over the limit'; }
         $summary.text(summary).toggleClass('tq-over', !!resp.over);
 
@@ -285,7 +286,7 @@ $(function () {
 .tq-count-row { display: flex; align-items: baseline; gap: 10px; padding: 2px 0;
     font-size: 0.85rem; border-top: 1px solid var(--qx-border, #f0f0f3); }
 .tq-count-row:first-child { border-top: none; }
-.tq-count-label { flex: 0 0 6.5em; font-weight: bold; }
+.tq-count-label { flex: 0 0 auto; min-width: 6.5em; font-weight: bold; }
 .tq-count-answer { flex: 1 1 auto; color: var(--qx-muted, #8a8f9c); overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; }
 .tq-count-unfinished { font-style: italic; }
@@ -296,7 +297,7 @@ html[data-theme="dark"] .tq-counts .tq-over { color: #f08c8c; }
 </style>
 
 {# The "N selected" count, as the edit pages have it. #}
-<script src="{% static 'js/live_char_count.js' %}?v=2"></script>
+<script src="{% static 'js/live_char_count.js' %}?v=3"></script>
 {% endblock %}
 
 <style>
